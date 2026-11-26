@@ -148,7 +148,13 @@ tr.editrow td{background:var(--bg);white-space:normal;text-align:left}
 .embsum{margin:8px 0 4px}
 .embsum.malsum{color:var(--warn);font-weight:600}
 .embwarn:empty{display:none}
-.cortes-form{display:grid;grid-template-columns:repeat(2,minmax(0,200px));gap:8px 16px;margin-bottom:12px}
+.cortes-form{display:grid;grid-template-columns:repeat(3,minmax(0,190px));gap:8px 16px;margin-bottom:12px}
+@media (max-width:640px){.cortes-form{grid-template-columns:1fr 1fr}.cortes-form label:first-child{grid-column:span 2}}
+.cortes-form input[type=date]{text-align:left}
+table.ct-list{min-width:640px}
+table.ct-list td,table.ct-list th{text-align:left}
+.tag{display:inline-block;font-size:.72rem;font-weight:700;letter-spacing:.03em;text-transform:uppercase;padding:.1rem .4rem;border-radius:4px;background:var(--ok-bg);color:var(--accent);margin-left:4px}
+.ctbox{margin-top:14px;border-left-color:var(--g1)}
 .cortes-form label{display:flex;flex-direction:column;gap:4px;font-size:.85rem;color:var(--muted)}
 .cortes-form input{text-align:right}
 .cortes-form input.bad{border-color:var(--warn);background:var(--warn-bg)}
@@ -247,20 +253,29 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const bSeca=p=>p*100/86.5;
 const camTxt=n=>n===1?"1 camión":`${n} camiones`;   // proteína base 13,5 % de humedad -> base seca
 
-// Cortes de los grupos (CP base 13,5). Se guardan en la planilla y se cambian desde la app.
+// Cortes de los grupos (CP base 13,5), con fecha de vigencia. Cada juego vale desde su fecha hasta el siguiente;
+// el primero (desde "") es "desde el inicio". Cada camión se clasifica con los cortes vigentes en su fecha.
 const CORTES_DEF={c1:10,c2:10.5,bs:["hasta 11,40","de 11,5 a 12,10","más de 12,15"]};
-let cortes={...CORTES_DEF,bs:[...CORTES_DEF.bs]};
+let cortesList=[{desde:"",...CORTES_DEF,bs:[...CORTES_DEF.bs]}];
 const fmtCorte=n=>(Math.round(n*100)/100).toLocaleString("es-AR",{maximumFractionDigits:2});
 function textosCortes(c){ return [`hasta ${fmtCorte(c.c1-0.01)}`,`de ${fmtCorte(c.c1)} a ${fmtCorte(c.c2-0.01)}`,`desde ${fmtCorte(c.c2)}`]; }
-function aplicarCortes(c){
-  const c1=num(c&&c.c1), c2=num(c&&c.c2);
-  cortes=(c1>0&&c2>c1)?{c1,c2,bs:[0,1,2].map(i=>String((c.bs||[])[i]||CORTES_DEF.bs[i]))}:{...CORTES_DEF,bs:[...CORTES_DEF.bs]};
-  const t=textosCortes(cortes);
-  GRUPOS.forEach((g,i)=>{ g.cp=t[i]; g.bs=cortes.bs[i]; });
+function normalizarCortes(x){
+  const arr=(Array.isArray(x)?x:(x?[{...x,desde:""}]:[])).map(c=>({desde:String(c.desde||""),c1:num(c.c1),c2:num(c.c2),bs:[0,1,2].map(i=>String(((c.bs||[])[i])||CORTES_DEF.bs[i]))}))
+    .filter(c=>c.c1>0&&c.c2>c.c1).sort((a,b)=>a.desde.localeCompare(b.desde));
+  if(!arr.length||arr[0].desde) arr.unshift({desde:"",...CORTES_DEF,bs:[...CORTES_DEF.bs]});
+  return arr;
 }
-aplicarCortes(cortes);
-function grupoDe(cp){ if(!(cp>0)) return null; if(cp<cortes.c1) return "g1"; if(cp<cortes.c2) return "g2"; return "g3"; }
-const nombreGrupo=cp=>{const g=grupoDe(cp);return g?GRUPOS.find(x=>x.id===g).nombre:"Sin CP";};
+const cortesActuales=()=>cortesList[cortesList.length-1];
+function cortesPara(f){ if(!f) return cortesActuales(); let c=cortesList[0]; for(const x of cortesList) if(!x.desde||x.desde<=f) c=x; return c; }
+function etiquetasGrupo(ct){ const t=textosCortes(ct); return GRUPOS.map((g,i)=>({cp:t[i],bs:ct.bs[i]})); }
+function aplicarCortes(x){
+  cortesList=normalizarCortes(x);
+  const e=etiquetasGrupo(cortesActuales());
+  GRUPOS.forEach((g,i)=>{ g.cp=e[i].cp; g.bs=e[i].bs; });
+}
+aplicarCortes(cortesList);
+function grupoDe(cp,fecha){ if(!(cp>0)) return null; const c=cortesPara(fecha); if(cp<c.c1) return "g1"; if(cp<c.c2) return "g2"; return "g3"; }
+const nombreGrupo=(cp,fecha)=>{const g=grupoDe(cp,fecha);return g?GRUPOS.find(x=>x.id===g).nombre:"Sin CP";};
 function num(v){ if(typeof v==="number") return v; if(v==null||v==="") return 0;
   let s=String(v).trim(); if(s.includes(",")) s=s.replace(/\./g,"").replace(",","."); const n=parseFloat(s); return isFinite(n)?n:0; }
 const MESES={jan:1,ene:1,feb:2,mar:3,apr:4,abr:4,may:5,jun:6,jul:7,aug:8,ago:8,sep:9,set:9,oct:10,nov:11,dec:12,dic:12};
@@ -310,7 +325,7 @@ function camionesTodos(){ const o=[]; for(const c of cargas) for(const t of c.ca
 
 function totales(camiones){
   const t={g1:{kg:0,kgcp:0,n:0},g2:{kg:0,kgcp:0,n:0},g3:{kg:0,kgcp:0,n:0},sin:{kg:0,n:0}};
-  for(const c of camiones){ const g=grupoDe(c.cp), k=kgDe(c);
+  for(const c of camiones){ const g=grupoDe(c.cp,c.fecha||c.f), k=kgDe(c);
     if(g){ t[g].kg+=k; t[g].kgcp+=k*c.cp; t[g].n++; } else { t.sin.kg+=k; t.sin.n++; } }
   return t;
 }
@@ -364,7 +379,7 @@ async function api(accion,datos){
   if(!conn) throw new ErrorPlanilla("No hay conexión configurada.");
   if(versionScript&&versionScript<3&&["base","mail","reemplazar"].includes(accion))
     throw new ErrorPlanilla("Para esto hay que actualizar el script de la planilla (Codigo.gs nuevo).");
-  if(versionScript&&versionScript<5&&accion==="cortes")
+  if(versionScript&&versionScript<6&&accion==="cortes")
     throw new ErrorPlanilla("Para cambiar los cortes hay que actualizar el script de la planilla (Codigo.gs nuevo).");
   if(versionScript&&versionScript<4&&accion==="embarque")
     throw new ErrorPlanilla("Para registrar embarques hay que actualizar el script de la planilla (Codigo.gs nuevo).");
@@ -394,16 +409,16 @@ async function actualizar(silencioso){
 }
 function estadoConectado(){
   const h=ultimaLectura?ultimaLectura.toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit",hour12:false}):"";
-  const viejo=versionScript&&versionScript<5;
+  const viejo=versionScript&&versionScript<6;
   setStatus(`Conectado a la planilla. Actualizado a las ${h}.`+(viejo?` Falta actualizar el script de la planilla (Codigo.gs nuevo) para ${versionScript<4?"registrar embarques y ":""}cambiar los cortes de los grupos.`:""),viejo);
 }
 
 /* ---------- dibujo ---------- */
-function tabla(t, conCamiones){
-  const totKg=sumKg(t), pt=promTot(t);
+function tabla(t, conCamiones, ct){
+  const totKg=sumKg(t), pt=promTot(t), et=etiquetasGrupo(ct||cortesActuales());
   let h="<thead><tr><th>Grupo</th><th>Prot. 13,5</th><th>Base seca</th>"+(conCamiones?"<th>Cam.</th>":"")+"<th>Toneladas</th><th>%</th><th>Prom. B. 13,5</th><th>Prom. B. seca</th></tr></thead><tbody>";
-  for(const g of GRUPOS){ const r=t[g.id], p=r.kg?r.kgcp/r.kg:null;
-    h+=`<tr><td class="g"><span class="dot" style="background:var(--${g.id})"></span>${g.nombre}</td><td class="rng">${g.cp}</td><td class="rng">${g.bs}</td>${conCamiones?`<td>${r.n}</td>`:""}<td>${fmtKg(r.kg)}</td><td>${fmtPct(totKg?r.kg/totKg*100:0)}</td><td>${fmtCp(p)}</td><td>${p==null?"–":fmtCp(bSeca(p))}</td></tr>`; }
+  GRUPOS.forEach((g,gi)=>{ const r=t[g.id], p=r.kg?r.kgcp/r.kg:null;
+    h+=`<tr><td class="g"><span class="dot" style="background:var(--${g.id})"></span>${g.nombre}</td><td class="rng">${et[gi].cp}</td><td class="rng">${et[gi].bs}</td>${conCamiones?`<td>${r.n}</td>`:""}<td>${fmtKg(r.kg)}</td><td>${fmtPct(totKg?r.kg/totKg*100:0)}</td><td>${fmtCp(p)}</td><td>${p==null?"–":fmtCp(bSeca(p))}</td></tr>`; });
   if(t.sin.n||t.sin.kg) h+=`<tr class="sin"><td><span class="dot" style="background:var(--sincp)"></span>Sin CP</td><td class="rng" colspan="2">sin análisis cargado</td>${conCamiones?`<td>${t.sin.n}</td>`:""}<td>${fmtKg(t.sin.kg)}</td><td>${fmtPct(totKg?t.sin.kg/totKg*100:0)}</td><td>–</td><td>–</td></tr>`;
   const nTot=GK.reduce((s,g)=>s+t[g].n,0)+t.sin.n;
   h+=`<tr class="tot"><td>Total</td><td></td><td></td>${conCamiones?`<td>${nTot}</td>`:""}<td>${fmtKg(totKg)}</td><td>100 %</td><td>${fmtCp(pt)}</td><td>${pt==null?"–":fmtCp(bSeca(pt))}</td></tr></tbody>`;
@@ -442,14 +457,14 @@ function render(){
   $("legend").innerHTML=parts.filter(p=>p.kg>0||p.n!=="Sin CP").map(p=>`<span><span class="dot" style="background:${p.c}"></span>${p.n} <b>${fmtPct(totKg?p.kg/totKg*100:0)}</b></span>`).join("");
 
   $("tAcu").innerHTML=conEmb?tablaExist(a,em):tabla(a,false);
-  $("acuMeta").textContent=`Peso: ${campo()==="netopto"?"neto en planta":"neto con mermas"}`;
+  $("acuMeta").textContent=`Peso: ${campo()==="netopto"?"neto en planta":"neto con mermas"}`+(cortesList.length>1?` · Rangos vigentes desde el ${fechaCorta(cortesActuales().desde)}; lo anterior, con los cortes de su fecha`:"");
 
   if(!dias.includes(diaSel)) diaSel=dias[0]||"";
   $("selDia").innerHTML=dias.length?dias.map(d=>`<option value="${esc(d)}"${d===diaSel?" selected":""}>${fechaCorta(d)}</option>`).join(""):"<option>Sin datos</option>";
   $("selDia").disabled=!dias.length;
   const camDia=cams.filter(t=>(t.fecha||"")===diaSel);
   if(camDia.length){
-    $("tDia").innerHTML=tabla(totales(camDia),true);
+    $("tDia").innerHTML=tabla(totales(camDia),true,cortesPara(diaSel));
     $("diaTrucks").innerHTML=`<summary>Ver los ${camDia.length} camiones</summary>`+tablaCamiones(camDia);
     $("diaTrucks").classList.remove("hidden");
   } else {
@@ -472,7 +487,7 @@ function tablaCamiones(cams){
   const rows=[...cams].sort((x,y)=>(x.cp||0)-(y.cp||0));
   const conExp=vista==="global"&&exportadores().length>1;
   return `<div class="scroll"><table><thead><tr><th>Patente</th><th>CTG</th>${conExp?"<th>Exportador</th>":""}<th>Procedencia</th><th>CP</th><th>Grupo</th><th>Toneladas</th></tr></thead><tbody>`+
-    rows.map(c=>`<tr><td>${esc(c.p)}</td><td>${esc(c.ctg||"–")}</td>${conExp?`<td>${esc(corto(c.exp))}</td>`:""}<td>${esc(c.proc)}</td><td>${c.cp>0?fmtCp(c.cp):"–"}</td><td>${nombreGrupo(c.cp)}</td><td>${fmtKg(kgDe(c))}</td></tr>`).join("")+
+    rows.map(c=>`<tr><td>${esc(c.p)}</td><td>${esc(c.ctg||"–")}</td>${conExp?`<td>${esc(corto(c.exp))}</td>`:""}<td>${esc(c.proc)}</td><td>${c.cp>0?fmtCp(c.cp):"–"}</td><td>${nombreGrupo(c.cp,c.fecha)}</td><td>${fmtKg(kgDe(c))}</td></tr>`).join("")+
     `</tbody></table></div>`;
 }
 
@@ -668,7 +683,7 @@ function armarEmbarques(archivo,filasEmb){
   }
   const nuevos=Object.values(grupos).map(g=>{
     const kg=g.filas.reduce((s,r)=>s+r.kg,0), conCp=g.filas.filter(r=>r.cp>0), kgCp=conCp.reduce((s,r)=>s+r.kg,0);
-    const rep={g1:0,g2:0,g3:0,sin:0}; for(const r of g.filas) rep[grupoDe(r.cp)||"sin"]+=r.kg;   // por defecto, según el CP del listado
+    const rep={g1:0,g2:0,g3:0,sin:0}; for(const r of g.filas) rep[grupoDe(r.cp,r.f)||"sin"]+=r.kg;   // por defecto, según el CP del listado
     return {id:nuevoId(g.fecha),fecha:g.fecha,exp:g.exp,buque:"",n:g.filas.length,kg,cp:kgCp?conCp.reduce((s,r)=>s+r.kg*r.cp,0)/kgCp:0,rep,claves:g.claves.join(";"),archivo};
   });
   return {nuevos,repetidos};
@@ -724,7 +739,7 @@ function renderPreview(){
       <p class="meta">Si ya la tenés, cargala acá. Si no, dejala vacía: el camión queda como “Sin CP” y la completás después.</p>
       ${tablaCP(sinIdx.map(([x,i])=>filaCP(x,"n"+i,x.cpManual?String(x.cp).replace(".",","):"",conExp)).join(""),conExp)}</div>`:"";
   el.innerHTML=`<h2>${esc(p.archivo)}</h2><ul class="notes">${notas.join("")||`<li class="w">Todo lo de este listado ya estaba cargado.</li>`}</ul>`+
-    editor+editorEmb+(p.nuevos.length?`<div class="scroll"><table id="prevTabla">${tabla(t,true)}</table></div>`:"")+
+    editor+editorEmb+(p.nuevos.length?`<div class="scroll"><table id="prevTabla">${tabla(t,true,cortesPara(p.fechas[p.fechas.length-1]))}</table></div>`:"")+
     `<div class="actions" style="margin-top:14px">`+
     (hay?`<button class="primary" id="btnConfirm"${canWrite?"":" disabled"}>Sumar al acumulado</button>`:"")+
     `<button id="btnCancel">${hay?"Cancelar":"Cerrar"}</button></div>`;
@@ -736,7 +751,7 @@ function renderPreview(){
     const i=+inp.dataset.k.slice(1), x=p.nuevos[i], v=leerCP(inp.value);
     inp.classList.toggle("bad",Number.isNaN(v));
     if(v>0){ x.cp=v; x.cpManual=true; } else if(x.cpManual){ x.cp=0; x.cpManual=false; }
-    const tb=$("prevTabla"); if(tb) tb.innerHTML=tabla(totales(p.nuevos),true);
+    const tb=$("prevTabla"); if(tb) tb.innerHTML=tabla(totales(p.nuevos),true,cortesPara(p.fechas[p.fechas.length-1]));
   }));
   el.scrollIntoView({behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"nearest"});
 }
@@ -799,7 +814,7 @@ async function abrirRegistro(){
     for(const [e,b] of Object.entries(d.bases||{})){ nb[e]={}; for(const g of GK) nb[e][g]={kg:num(b[g]&&b[g].kg),prom:num(b[g]&&b[g].prom)}; }
     const nc=d.cargas.map(c=>({id:c.id||nuevoId(c.fecha),archivo:c.archivo||"",fecha:c.fecha||"",cargadoEn:c.cargadoEn||"",
       camiones:(c.camiones||[]).map(t=>({c:String(t.c||""),p:String(t.p||""),cp:num(t.cp),kg:num(t.kg),kgp:num(t.kgp),proc:String(t.proc||""),ctg:String(t.ctg||""),exp:String(t.exp||EXP_ANTERIOR)}))}));
-    await api("reemplazar",{bases:nb,campo:d.campo||"ksnetos",cargas:nc,embarques:d.embarques||[],...(d.cortes&&(!versionScript||versionScript>=5)?{cortes:d.cortes}:{})});
+    await api("reemplazar",{bases:nb,campo:d.campo||"ksnetos",cargas:nc,embarques:d.embarques||[],...(d.cortes&&(!versionScript||versionScript>=6)?{cortes:normalizarCortes(d.cortes)}:{})});
     estadoConectado(); diaSel="";
     pendiente=null; renderPreview(); render();
     toast("Registro abierto");
@@ -848,54 +863,100 @@ async function guardarBase(){
   catch(err){ b.disabled=false; toast(err instanceof ErrorPlanilla?err.message:"No se pudo guardar. Probá de nuevo."); }
 }
 
-/* ---------- cortes de los grupos ---------- */
+/* ---------- cortes de los grupos (con fecha de vigencia) ---------- */
 function leerCorte(v){ const s=String(v||"").trim().replace(",","."); const n=parseFloat(s); return isFinite(n)?n:NaN; }
-// Toneladas del global con unos cortes de prueba (sin guardar nada)
-function simularCortes(c){ const prev=cortes; cortes=c; try{ return acumulado("global"); } finally{ cortes=prev; } }
+// Toneladas del global con una lista de cortes de prueba (sin guardar nada)
+function simularCortes(lista){ const prev=cortesList; cortesList=lista; try{ return acumulado("global"); } finally{ cortesList=prev; } }
+const textoDesde=d=>d?`Desde el ${fechaCorta(d)}`:"Desde el inicio";
+function ultimoDia(){ return [...cargas.map(c=>c.fecha),...embarques.map(e=>e.fecha)].filter(Boolean).sort().pop()||new Date().toISOString().slice(0,10); }
+let cortesEditando=null;   // null = solo la lista; {idx} = editando uno; {idx:-1} = agregando
 function renderCortesForm(){
   const el=$("cortesCard");
+  const filas=cortesList.map((c,i)=>{ const t=textosCortes(c), vig=i===cortesList.length-1;
+    return `<tr><td class="g">${textoDesde(c.desde)}${vig?' <span class="tag">vigente</span>':""}</td><td>${t[0]}</td><td>${t[1]}</td><td>${t[2]}</td><td class="rng">${c.bs.map(esc).join(" · ")}</td>
+      <td class="acc">${canWrite?`<button class="link" data-ctedit="${i}">Editar</button>${c.desde?`<button class="link" data-ctdel="${i}">Quitar</button>`:""}`:""}</td></tr>`; }).join("");
   el.innerHTML=`<div class="card-head"><h2>Grupos de proteína</h2></div>
-    <p class="meta" style="margin:0 0 12px">Dónde empieza cada grupo, según el CP en base 13,5. Vale para todos los exportadores.</p>
+    <p class="meta" style="margin:0 0 10px">Cada juego de cortes vale desde su fecha hasta el siguiente. Cada camión se clasifica con los cortes vigentes el día de su descarga, así que agregar cortes nuevos no cambia lo que se cargó antes.</p>
+    <div class="scroll"><table class="ct-list"><thead><tr><th>Vigencia</th><th>Grupo 1</th><th>Grupo 2</th><th>Grupo 3</th><th>Base seca</th><th></th></tr></thead><tbody>${filas}</tbody></table></div>
+    <div id="ctForm"></div>
+    <div class="actions" style="margin-top:12px" id="ctAcciones">${canWrite?'<button class="primary" id="ctAgregar">Agregar cortes nuevos</button>':""}<button id="ctCerrar">Cerrar</button></div>`;
+  el.classList.remove("hidden");
+  $("ctCerrar").onclick=()=>{ cortesEditando=null; el.classList.add("hidden"); };
+  const ag=$("ctAgregar"); if(ag) ag.onclick=()=>{ cortesEditando={idx:-1}; renderCortesForm(); };
+  el.querySelectorAll("[data-ctedit]").forEach(b=>b.onclick=()=>{ cortesEditando={idx:+b.dataset.ctedit}; renderCortesForm(); });
+  el.querySelectorAll("[data-ctdel]").forEach(b=>b.onclick=()=>quitarCortes(+b.dataset.ctdel));
+  if(cortesEditando) formCortes(cortesEditando.idx);
+  el.scrollIntoView({block:"nearest"});
+}
+function formCortes(idx){
+  const nuevo=idx<0, act=cortesActuales();
+  const base=nuevo?{desde:ultimoDia(),c1:act.c1,c2:act.c2,bs:[...act.bs]}:{...cortesList[idx],bs:[...cortesList[idx].bs]};
+  const esInicio=!nuevo&&!base.desde;
+  $("ctAcciones").classList.add("hidden");
+  $("ctForm").innerHTML=`<div class="cpbox ctbox"><h3>${nuevo?"Cortes nuevos":`Editar: ${textoDesde(base.desde).toLowerCase()}`}</h3>
     <div class="cortes-form">
-      <label>Grupo 2 desde CP<input type="text" inputmode="decimal" id="ctC1" value="${fmtCorte(cortes.c1)}"></label>
-      <label>Grupo 3 desde CP<input type="text" inputmode="decimal" id="ctC2" value="${fmtCorte(cortes.c2)}"></label>
+      <label>Vigentes desde<input type="date" id="ctDesde" value="${esc(base.desde)}"${esInicio?" disabled":""}></label>
+      <label>Grupo 2 desde CP<input type="text" inputmode="decimal" id="ctC1" value="${fmtCorte(base.c1)}"></label>
+      <label>Grupo 3 desde CP<input type="text" inputmode="decimal" id="ctC2" value="${fmtCorte(base.c2)}"></label>
     </div>
-    <div class="scroll"><table class="ct-prev"><thead><tr><th>Grupo</th><th>Prot. 13,5</th><th>Base seca (texto del cuadro)</th><th>Hoy</th><th>Con estos cortes</th></tr></thead><tbody id="ctFilas"></tbody></table></div>
+    <div class="scroll"><table class="ct-prev"><thead><tr><th>Grupo</th><th>Prot. 13,5</th><th>Base seca (texto del cuadro)</th><th>Hoy</th><th>Con este cambio</th></tr></thead><tbody id="ctFilas"></tbody></table></div>
     <p class="meta" style="margin:6px 0 0"><button class="link" id="ctCalc" type="button">Calcular la base seca con CP × 100 / 86,5</button></p>
     <ul class="notes" id="ctAvisos"></ul>
-    <div class="actions" style="margin-top:12px"><button class="primary" id="ctGuardar">Guardar cortes</button><button id="ctCerrar">Cancelar</button></div>`;
-  const hoy=acumulado("global");
-  const bsVals=[...cortes.bs];
+    <div class="actions" style="margin-top:10px"><button class="primary" id="ctGuardar">Guardar</button><button id="ctCancelar">Cancelar</button></div></div>`;
+  const hoy=acumulado("global"), bsVals=[...base.bs];
+  const armar=()=>{
+    const c1=leerCorte($("ctC1").value), c2=leerCorte($("ctC2").value), desde=esInicio?"":$("ctDesde").value;
+    const okC=c1>=4&&c2>c1&&c2<=25, okD=esInicio||/^\d{4}-\d{2}-\d{2}$/.test(desde);
+    const repetida=!esInicio&&cortesList.some((x,i)=>i!==idx&&x.desde===desde);
+    const c={desde,c1,c2,bs:[...bsVals]};
+    const lista=(okC&&okD&&!repetida)?normalizarCortes(nuevo?[...cortesList,c]:cortesList.map((x,i)=>i===idx?c:x)):null;
+    return {c,lista,okC,okD,repetida};
+  };
   const dibujar=()=>{
-    const c1=leerCorte($("ctC1").value), c2=leerCorte($("ctC2").value);
-    const ok=c1>=4&&c2>c1&&c2<=25;
-    $("ctC1").classList.toggle("bad",!(c1>=4&&c1<=25)); $("ctC2").classList.toggle("bad",!ok);
     GRUPOS.forEach((g,i)=>{ const inp=$("ctBs"+i); if(inp) bsVals[i]=inp.value; });
-    const c=ok?{c1,c2,bs:bsVals}:null, t=ok?textosCortes(c):["–","–","–"], sim=ok?simularCortes(c):null;
+    const a=armar(), t=a.okC?textosCortes(a.c):["–","–","–"], sim=a.lista?simularCortes(a.lista):null;
+    $("ctC1").classList.toggle("bad",!(a.c.c1>=4&&a.c.c1<=25)); $("ctC2").classList.toggle("bad",!a.okC);
     $("ctFilas").innerHTML=GRUPOS.map((g,i)=>`<tr><td class="g"><span class="dot" style="background:var(--${g.id})"></span>${g.nombre}</td><td>${t[i]}</td>
       <td><input type="text" id="ctBs${i}" value="${esc(bsVals[i])}" aria-label="Base seca ${g.nombre}"></td>
       <td>${fmtKg(hoy[g.id].kg)} tn</td><td class="fuerte">${sim?fmtKg(sim[g.id].kg)+" tn":"–"}</td></tr>`).join("");
     GRUPOS.forEach((g,i)=>$("ctBs"+i).addEventListener("input",e=>{ bsVals[i]=e.target.value; }));
-    $("ctAvisos").innerHTML=(ok?"":`<li class="w">El corte del Grupo 3 tiene que ser mayor que el del Grupo 2 (entre 4 y 25).</li>`)+
-      `<li class="w">Al guardar, todos los camiones ya cargados se vuelven a clasificar con estos cortes según su CP, también en el Excel y en la planilla. El punto de partida de cada exportador y el reparto de los embarques no cambian, porque ya están cargados por grupo: si hace falta, corregilos aparte.</li>`;
-    return c;
+    const av=[];
+    if(!a.okC) av.push("El corte del Grupo 3 tiene que ser mayor que el del Grupo 2 (entre 4 y 25).");
+    if(!a.okD) av.push("Falta la fecha desde la que valen estos cortes.");
+    if(a.repetida) av.push("Ya hay cortes con esa misma fecha: editá esos en lugar de agregar otros.");
+    if(a.lista){
+      const pos=a.lista.findIndex(x=>x.desde===a.c.desde), sig=a.lista[pos+1];
+      const rango=esInicio?`desde el inicio hasta el ${sig?fechaCorta(sig.desde):"próximo cambio"} (sin incluirlo)`
+        :`a partir del ${fechaCorta(a.c.desde)}${sig?` y hasta el ${fechaCorta(sig.desde)} (sin incluirlo)`:""}`;
+      av.push(`Con estos cortes se clasifican solo los camiones descargados ${rango}. El resto queda como está. El punto de partida de cada exportador y el reparto de los embarques no cambian.`);
+    }
+    $("ctAvisos").innerHTML=av.map(x=>`<li class="${x.startsWith("Con estos")?"o":"w"}">${x}</li>`).join("");
+    return a;
   };
-  $("ctC1").addEventListener("input",dibujar); $("ctC2").addEventListener("input",dibujar);
+  ["ctC1","ctC2","ctDesde"].forEach(id=>$(id).addEventListener("input",dibujar));
   $("ctCalc").onclick=()=>{ const c1=leerCorte($("ctC1").value), c2=leerCorte($("ctC2").value); if(!(c2>c1)) return;
     const f=x=>fmtCorte(bSeca(x));
     [`hasta ${f(c1-0.01)}`,`de ${f(c1)} a ${f(c2-0.01)}`,`desde ${f(c2)}`].forEach((v,i)=>{ bsVals[i]=v; $("ctBs"+i).value=v; }); };
-  $("ctCerrar").onclick=()=>el.classList.add("hidden");
+  $("ctCancelar").onclick=()=>{ cortesEditando=null; renderCortesForm(); };
   $("ctGuardar").onclick=async()=>{
-    const c=dibujar(); if(!c){ toast("Revisá los cortes: el del Grupo 3 tiene que ser mayor que el del Grupo 2."); return; }
-    if(c.c1===cortes.c1&&c.c2===cortes.c2&&c.bs.every((x,i)=>x===cortes.bs[i])){ el.classList.add("hidden"); return; }
-    if(!confirm(`¿Guardar los cortes nuevos?\n\nGrupo 1: ${textosCortes(c)[0]}\nGrupo 2: ${textosCortes(c)[1]}\nGrupo 3: ${textosCortes(c)[2]}\n\nTodos los camiones cargados se vuelven a clasificar.`)) return;
-    const b=$("ctGuardar"); b.disabled=true; b.textContent="Guardando…";
-    try{ await api("cortes",{cortes:{c1:c.c1,c2:c.c2,bs:c.bs.map(x=>x.trim())}}); estadoConectado(); el.classList.add("hidden"); render(); toast("Cortes guardados"); }
-    catch(err){ b.disabled=false; b.textContent="Guardar cortes"; toast(err instanceof ErrorPlanilla?err.message:"No se pudo guardar. Probá de nuevo."); }
+    const a=dibujar();
+    if(!a.lista){ toast(a.repetida?"Ya hay cortes con esa fecha.":!a.okD?"Falta la fecha de vigencia.":"Revisá los cortes: el del Grupo 3 tiene que ser mayor que el del Grupo 2."); return; }
+    const t=textosCortes(a.c);
+    if(!confirm(`¿Guardar estos cortes ${esInicio?"(desde el inicio)":"vigentes desde el "+fechaCorta(a.c.desde)}?\n\nGrupo 1: ${t[0]}\nGrupo 2: ${t[1]}\nGrupo 3: ${t[2]}`)) return;
+    await guardarListaCortes(a.lista,$("ctGuardar"));
   };
   dibujar();
-  el.classList.remove("hidden");
-  el.scrollIntoView({block:"nearest"});
+}
+async function guardarListaCortes(lista,boton){
+  if(boton){ boton.disabled=true; boton.textContent="Guardando…"; }
+  try{ await api("cortes",{cortes:lista.map(c=>({desde:c.desde,c1:c.c1,c2:c.c2,bs:c.bs.map(x=>String(x).trim())}))});
+    cortesEditando=null; estadoConectado(); render(); renderCortesForm(); toast("Cortes guardados"); }
+  catch(err){ if(boton){ boton.disabled=false; boton.textContent="Guardar"; } toast(err instanceof ErrorPlanilla?err.message:"No se pudo guardar. Probá de nuevo."); }
+}
+async function quitarCortes(idx){
+  const c=cortesList[idx]; if(!c||!c.desde) return;
+  if(!confirm(`¿Quitar los cortes vigentes desde el ${fechaCorta(c.desde)}? Los camiones de esas fechas pasan a clasificarse con los cortes anteriores.`)) return;
+  await guardarListaCortes(cortesList.filter((x,i)=>i!==idx),null);
 }
 
 /* ---------- Excel (ExcelJS) ---------- */
@@ -991,12 +1052,13 @@ async function construirExcel(){
       for(let k=2;k<=9;k++) ws.getCell(r,k).border={bottom:{style:"medium",color:{argb:XC.verde}}}; ws.getRow(r).height=22; };
     const encab=(r,cols)=>{ cols.forEach((val,i)=>{ const c=ws.getCell(r,i+2); c.value=val; c.font={...F,bold:true,color:{argb:"FFFFFFFF"}}; c.fill=fill(XC.verde);
       c.alignment={horizontal:i<3?"left":"right",vertical:"middle",wrapText:true}; }); ws.getRow(r).height=28; };
-    const filaGrupo=(r,idx,cells)=>{
-      const g=GRUPOS[idx]||null, col=g?XC[g.id]:XC.sin, tint=g?XC[g.id+"t"]:XC.sint;
+    const etDia=etiquetasGrupo(cortesPara(dia));
+    const filaGrupo=(r,idx,cells,et)=>{
+      const g=GRUPOS[idx]||null, col=g?XC[g.id]:XC.sin, tint=g?XC[g.id+"t"]:XC.sint, lb=g?((et||[])[idx]||g):null;
       for(let k=2;k<=9;k++){ const c=ws.getCell(r,k); c.font={...F,italic:!g}; c.border={bottom:thin(XC.linea)}; c.alignment={vertical:"middle",horizontal:k<=4?"left":"right"}; }
       const b=ws.getCell(r,2); b.value=g?g.nombre:"Sin CP"; b.font={...F,bold:true,italic:!g}; b.fill=fill(tint); b.border={left:{style:"thick",color:{argb:col}},bottom:thin(XC.linea)};
-      ws.getCell(r,3).value=g?g.cp:"sin análisis"; ws.getCell(r,3).font={...F,italic:!g,color:{argb:XC.gris}};
-      ws.getCell(r,4).value=g?g.bs:""; ws.getCell(r,4).font={...F,italic:!g,color:{argb:XC.gris}};
+      ws.getCell(r,3).value=g?lb.cp:"sin análisis"; ws.getCell(r,3).font={...F,italic:!g,color:{argb:XC.gris}};
+      ws.getCell(r,4).value=g?lb.bs:""; ws.getCell(r,4).font={...F,italic:!g,color:{argb:XC.gris}};
       for(const [k,val] of Object.entries(cells)) ws.getCell(r,+k).value=val;
       ws.getCell(r,5).numFmt="0"; ws.getCell(r,6).numFmt="#,##0"; ws.getCell(r,7).numFmt="0.0%"; ws.getCell(r,8).numFmt="0.00"; ws.getCell(r,9).numFmt="0.00";
       if(!g){ ws.getCell(r,8).value="–"; ws.getCell(r,9).value="–"; }
@@ -1039,7 +1101,7 @@ async function construirExcel(){
         6:res(aTn(x.kg),`SUMIFS(${R("I")},${R("F")},"${g.nombre}"${D}${filtroS})`),
         7:res(totD?x.kg/totD:0,`IF($F$19=0,0,F${r}/$F$19)`),
         8:res(p==null?"":+p.toFixed(4),`IF(F${r}=0,"",SUMPRODUCT((${R("F")}="${g.nombre}")*(${R("A")}=$H$13)${filtroP}*${R("I")}*${R("E")})/F${r})`),
-        9:seca(r,p)});
+        9:seca(r,p)},etDia);
     });
     filaGrupo(18,-1,{5:res(d.sin.n,`COUNTIFS(${R("F")},"Sin CP"${D}${filtroS})`),6:res(aTn(d.sin.kg),`SUMIFS(${R("I")},${R("F")},"Sin CP"${D}${filtroS})`),7:res(totD?d.sin.kg/totD:0,`IF($F$19=0,0,F18/$F$19)`)});
     filaTotal(19);
@@ -1175,7 +1237,7 @@ async function construirExcel(){
       }
       return r0+7;
     };
-    const etiquetas=i=>{ const g=GRUPOS[i]||null; return i===4?["Total","",""]:[g?g.nombre:"Sin CP",g?g.cp:"sin análisis",g?g.bs:""]; };
+    const etiquetas=(i,et)=>{ const g=GRUPOS[i]||null, lb=g?((et||[])[i]||g):null; return i===4?["Total","",""]:[g?g.nombre:"Sin CP",g?lb.cp:"sin análisis",g?lb.bs:""]; };
 
     // Acumulado de una vista: recibido, embarcado, existencia (toma las filas 32 a 36 de su hoja)
     const bloqueAcu=(r0,titulo,italica,v,hoja,torta)=>{
@@ -1202,7 +1264,7 @@ async function construirExcel(){
       const filas=[0,1,2,3,4].map(i=>{
         const g=i<4?GKS[i]:null, src=15+i, G="'Global'!";
         const x=g?(g==="sin"?d.sin:d[g]):null, p=i<3?(x.kg?x.kgcp/x.kg:null):(i===4?pD:null);
-        return [...etiquetas(i),
+        return [...etiquetas(i,etiquetasGrupo(cortesPara(dia))),
           res(g?x.n:GK.reduce((s,k)=>s+d[k].n,0)+d.sin.n,`${G}E${src}`),
           res(aTn(g?x.kg:totD),`${G}F${src}`),
           g?res(aTn(emDia[g]),`SUMIFS(${RE(COLEMB[g])},${RE("A")},${G}$H$13)`):res(aTn(repTotal(emDia)),`SUM(G${r0+2}:G${r0+5})`),
@@ -1297,8 +1359,8 @@ async function construirExcel(){
     {header:`Toneladas (${kgCampo})`,width:18},{header:"CTG",width:14},{header:"Exportador",width:30},{header:"Exportador (corto)",width:16}];
   const h1=wc.getRow(1); h1.eachCell(c=>{ c.font={...F,bold:true,color:{argb:"FFFFFFFF"}}; c.fill=fill(XC.verde); c.alignment={vertical:"middle",horizontal:"center",wrapText:true}; }); h1.height=28;
   cams.forEach(t=>{
-    const g=grupoDe(t.cp), cd=/^\d+$/.test(t.c)?+t.c:t.c;
-    const row=wc.addRow([t.fecha?fechaUTC(t.fecha):"",t.p,cd,t.proc,t.cp>0?t.cp:null,nombreGrupo(t.cp),t.kg,t.kgp,aTn(kgDe(t)),
+    const g=grupoDe(t.cp,t.fecha), cd=/^\d+$/.test(t.c)?+t.c:t.c;
+    const row=wc.addRow([t.fecha?fechaUTC(t.fecha):"",t.p,cd,t.proc,t.cp>0?t.cp:null,nombreGrupo(t.cp,t.fecha),t.kg,t.kgp,aTn(kgDe(t)),
       t.ctg?(/^\d+$/.test(t.ctg)?+t.ctg:t.ctg):"",t.exp,corto(t.exp)]);
     row.eachCell({includeEmpty:true},c=>{ c.font={...F}; c.border={bottom:thin(XC.linea)}; });
     row.getCell(1).numFmt="dd/mm/yyyy"; row.getCell(5).numFmt="0.0"; row.getCell(7).numFmt="#,##0"; row.getCell(8).numFmt="#,##0"; row.getCell(9).numFmt="#,##0"; row.getCell(10).numFmt="0";
@@ -1308,7 +1370,7 @@ async function construirExcel(){
 
   /* Registro interno (para abrir en la app) */
   const wr=wb.addWorksheet("_registro",{state:"veryHidden"});
-  const json=JSON.stringify({v:5,emitido:ahora.toISOString(),campo:campoG,bases,cargas,embarques,cortes});
+  const json=JSON.stringify({v:6,emitido:ahora.toISOString(),campo:campoG,bases,cargas,embarques,cortes:cortesList});
   for(let i=0,r=1;i<json.length;i+=30000,r++) wr.getCell(r,1).value=json.slice(i,i+30000);
 
   return await wb.xlsx.writeBuffer();
@@ -1345,7 +1407,7 @@ $("embCard").addEventListener("click",e=>{
 $("tabs").addEventListener("click",e=>{ const b=e.target.closest("[data-v]"); if(!b) return; vista=b.dataset.v; render(); });
 $("btnBase").onclick=()=>{ renderBaseForm(); $("baseCard").classList.remove("hidden"); $("baseCard").scrollIntoView({block:"nearest"}); };
 $("btnExport").onclick=exportar;
-$("btnCortes").onclick=()=>{ if(versionScript&&versionScript<5){ toast("Para cambiar los cortes hay que actualizar el script de la planilla (Codigo.gs nuevo)."); return; } renderCortesForm(); };
+$("btnCortes").onclick=()=>{ if(versionScript&&versionScript<6){ toast("Para cambiar los cortes hay que actualizar el script de la planilla (Codigo.gs nuevo)."); return; } cortesEditando=null; renderCortesForm(); };
 function setStatus(msg,warn){ const s=$("status"); s.textContent=msg; s.classList.toggle("w",!!warn); s.classList.toggle("hidden",!msg); }
 
 /* ---------- pantalla de conexión ---------- */
