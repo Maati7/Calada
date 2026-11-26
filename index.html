@@ -148,6 +148,12 @@ tr.editrow td{background:var(--bg);white-space:normal;text-align:left}
 .embsum{margin:8px 0 4px}
 .embsum.malsum{color:var(--warn);font-weight:600}
 .embwarn:empty{display:none}
+.cortes-form{display:grid;grid-template-columns:repeat(2,minmax(0,200px));gap:8px 16px;margin-bottom:12px}
+.cortes-form label{display:flex;flex-direction:column;gap:4px;font-size:.85rem;color:var(--muted)}
+.cortes-form input{text-align:right}
+.cortes-form input.bad{border-color:var(--warn);background:var(--warn-bg)}
+table.ct-prev{min-width:560px}
+table.ct-prev td input{width:100%;min-width:9rem;text-align:left}
 </style>
 </head>
 <body>
@@ -161,6 +167,7 @@ tr.editrow td{background:var(--bg);white-space:normal;text-align:left}
       <button id="btnActualizar">Actualizar</button>
       <button id="btnExport" class="hidden">Descargar Excel</button>
       <button id="btnBase">Editar punto de partida</button>
+      <button id="btnCortes">Grupos de proteína</button>
     </div>
   </header>
 
@@ -187,6 +194,7 @@ tr.editrow td{background:var(--bg);white-space:normal;text-align:left}
   <section class="preview hidden" id="preview"></section>
 
   <section class="card hidden" id="baseCard" style="margin-bottom:22px"></section>
+  <section class="card hidden" id="cortesCard" style="margin-bottom:22px"></section>
 
   <section class="card hidden" id="sinCp" style="margin-bottom:22px"></section>
 
@@ -239,7 +247,19 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const bSeca=p=>p*100/86.5;
 const camTxt=n=>n===1?"1 camión":`${n} camiones`;   // proteína base 13,5 % de humedad -> base seca
 
-function grupoDe(cp){ if(!(cp>0)) return null; if(cp<10) return "g1"; if(cp<10.5) return "g2"; return "g3"; }
+// Cortes de los grupos (CP base 13,5). Se guardan en la planilla y se cambian desde la app.
+const CORTES_DEF={c1:10,c2:10.5,bs:["hasta 11,40","de 11,5 a 12,10","más de 12,15"]};
+let cortes={...CORTES_DEF,bs:[...CORTES_DEF.bs]};
+const fmtCorte=n=>(Math.round(n*100)/100).toLocaleString("es-AR",{maximumFractionDigits:2});
+function textosCortes(c){ return [`hasta ${fmtCorte(c.c1-0.01)}`,`de ${fmtCorte(c.c1)} a ${fmtCorte(c.c2-0.01)}`,`desde ${fmtCorte(c.c2)}`]; }
+function aplicarCortes(c){
+  const c1=num(c&&c.c1), c2=num(c&&c.c2);
+  cortes=(c1>0&&c2>c1)?{c1,c2,bs:[0,1,2].map(i=>String((c.bs||[])[i]||CORTES_DEF.bs[i]))}:{...CORTES_DEF,bs:[...CORTES_DEF.bs]};
+  const t=textosCortes(cortes);
+  GRUPOS.forEach((g,i)=>{ g.cp=t[i]; g.bs=cortes.bs[i]; });
+}
+aplicarCortes(cortes);
+function grupoDe(cp){ if(!(cp>0)) return null; if(cp<cortes.c1) return "g1"; if(cp<cortes.c2) return "g2"; return "g3"; }
 const nombreGrupo=cp=>{const g=grupoDe(cp);return g?GRUPOS.find(x=>x.id===g).nombre:"Sin CP";};
 function num(v){ if(typeof v==="number") return v; if(v==null||v==="") return 0;
   let s=String(v).trim(); if(s.includes(",")) s=s.replace(/\./g,"").replace(",","."); const n=parseFloat(s); return isFinite(n)?n:0; }
@@ -335,6 +355,7 @@ function aplicarEstado(j){
     bases={[EXP_ANTERIOR]:{g1:j.base.g1,g2:j.base.g2,g3:j.base.g3}};
   }
   cargas=(j.cargas||[]).map(c=>({...c,camiones:(c.camiones||[]).map(t=>({...t,exp:t.exp||EXP_ANTERIOR}))}));
+  if(j.cortes) aplicarCortes(j.cortes);
   embarques=(j.embarques||[]).map(e=>({...e,rep:{g1:num(e.rep&&e.rep.g1),g2:num(e.rep&&e.rep.g2),g3:num(e.rep&&e.rep.g3),sin:num(e.rep&&e.rep.sin)}}));
   ultimaLectura=new Date();
   if(vista!=="global"&&!exportadores().includes(vista)) vista="global";
@@ -343,6 +364,8 @@ async function api(accion,datos){
   if(!conn) throw new ErrorPlanilla("No hay conexión configurada.");
   if(versionScript&&versionScript<3&&["base","mail","reemplazar"].includes(accion))
     throw new ErrorPlanilla("Para esto hay que actualizar el script de la planilla (Codigo.gs nuevo).");
+  if(versionScript&&versionScript<5&&accion==="cortes")
+    throw new ErrorPlanilla("Para cambiar los cortes hay que actualizar el script de la planilla (Codigo.gs nuevo).");
   if(versionScript&&versionScript<4&&accion==="embarque")
     throw new ErrorPlanilla("Para registrar embarques hay que actualizar el script de la planilla (Codigo.gs nuevo).");
   let r;
@@ -371,8 +394,8 @@ async function actualizar(silencioso){
 }
 function estadoConectado(){
   const h=ultimaLectura?ultimaLectura.toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit",hour12:false}):"";
-  const viejo=versionScript&&versionScript<4;
-  setStatus(`Conectado a la planilla. Actualizado a las ${h}.`+(viejo?" Falta actualizar el script de la planilla (Codigo.gs nuevo) para registrar embarques.":""),viejo);
+  const viejo=versionScript&&versionScript<5;
+  setStatus(`Conectado a la planilla. Actualizado a las ${h}.`+(viejo?` Falta actualizar el script de la planilla (Codigo.gs nuevo) para ${versionScript<4?"registrar embarques y ":""}cambiar los cortes de los grupos.`:""),viejo);
 }
 
 /* ---------- dibujo ---------- */
@@ -441,6 +464,7 @@ function render(){
   const hay=!!conn&&(cargas.length||embarques.length||Object.keys(bases).length);
   $("btnExport").classList.toggle("hidden",!hay);
   $("btnBase").disabled=!canWrite;
+  $("btnCortes").disabled=!canWrite;
   if(!$("baseCard").classList.contains("hidden")) renderBaseForm();
 }
 
@@ -775,7 +799,7 @@ async function abrirRegistro(){
     for(const [e,b] of Object.entries(d.bases||{})){ nb[e]={}; for(const g of GK) nb[e][g]={kg:num(b[g]&&b[g].kg),prom:num(b[g]&&b[g].prom)}; }
     const nc=d.cargas.map(c=>({id:c.id||nuevoId(c.fecha),archivo:c.archivo||"",fecha:c.fecha||"",cargadoEn:c.cargadoEn||"",
       camiones:(c.camiones||[]).map(t=>({c:String(t.c||""),p:String(t.p||""),cp:num(t.cp),kg:num(t.kg),kgp:num(t.kgp),proc:String(t.proc||""),ctg:String(t.ctg||""),exp:String(t.exp||EXP_ANTERIOR)}))}));
-    await api("reemplazar",{bases:nb,campo:d.campo||"ksnetos",cargas:nc,embarques:d.embarques||[]});
+    await api("reemplazar",{bases:nb,campo:d.campo||"ksnetos",cargas:nc,embarques:d.embarques||[],...(d.cortes&&(!versionScript||versionScript>=5)?{cortes:d.cortes}:{})});
     estadoConectado(); diaSel="";
     pendiente=null; renderPreview(); render();
     toast("Registro abierto");
@@ -822,6 +846,56 @@ async function guardarBase(){
   const b=$("btnSaveBase"); b.disabled=true;
   try{ await api("base",{exp:vista,base:nb,campo:$("bcampo").value}); estadoConectado(); $("baseCard").classList.add("hidden"); render(); toast("Punto de partida guardado"); }
   catch(err){ b.disabled=false; toast(err instanceof ErrorPlanilla?err.message:"No se pudo guardar. Probá de nuevo."); }
+}
+
+/* ---------- cortes de los grupos ---------- */
+function leerCorte(v){ const s=String(v||"").trim().replace(",","."); const n=parseFloat(s); return isFinite(n)?n:NaN; }
+// Toneladas del global con unos cortes de prueba (sin guardar nada)
+function simularCortes(c){ const prev=cortes; cortes=c; try{ return acumulado("global"); } finally{ cortes=prev; } }
+function renderCortesForm(){
+  const el=$("cortesCard");
+  el.innerHTML=`<div class="card-head"><h2>Grupos de proteína</h2></div>
+    <p class="meta" style="margin:0 0 12px">Dónde empieza cada grupo, según el CP en base 13,5. Vale para todos los exportadores.</p>
+    <div class="cortes-form">
+      <label>Grupo 2 desde CP<input type="text" inputmode="decimal" id="ctC1" value="${fmtCorte(cortes.c1)}"></label>
+      <label>Grupo 3 desde CP<input type="text" inputmode="decimal" id="ctC2" value="${fmtCorte(cortes.c2)}"></label>
+    </div>
+    <div class="scroll"><table class="ct-prev"><thead><tr><th>Grupo</th><th>Prot. 13,5</th><th>Base seca (texto del cuadro)</th><th>Hoy</th><th>Con estos cortes</th></tr></thead><tbody id="ctFilas"></tbody></table></div>
+    <p class="meta" style="margin:6px 0 0"><button class="link" id="ctCalc" type="button">Calcular la base seca con CP × 100 / 86,5</button></p>
+    <ul class="notes" id="ctAvisos"></ul>
+    <div class="actions" style="margin-top:12px"><button class="primary" id="ctGuardar">Guardar cortes</button><button id="ctCerrar">Cancelar</button></div>`;
+  const hoy=acumulado("global");
+  const bsVals=[...cortes.bs];
+  const dibujar=()=>{
+    const c1=leerCorte($("ctC1").value), c2=leerCorte($("ctC2").value);
+    const ok=c1>=4&&c2>c1&&c2<=25;
+    $("ctC1").classList.toggle("bad",!(c1>=4&&c1<=25)); $("ctC2").classList.toggle("bad",!ok);
+    GRUPOS.forEach((g,i)=>{ const inp=$("ctBs"+i); if(inp) bsVals[i]=inp.value; });
+    const c=ok?{c1,c2,bs:bsVals}:null, t=ok?textosCortes(c):["–","–","–"], sim=ok?simularCortes(c):null;
+    $("ctFilas").innerHTML=GRUPOS.map((g,i)=>`<tr><td class="g"><span class="dot" style="background:var(--${g.id})"></span>${g.nombre}</td><td>${t[i]}</td>
+      <td><input type="text" id="ctBs${i}" value="${esc(bsVals[i])}" aria-label="Base seca ${g.nombre}"></td>
+      <td>${fmtKg(hoy[g.id].kg)} tn</td><td class="fuerte">${sim?fmtKg(sim[g.id].kg)+" tn":"–"}</td></tr>`).join("");
+    GRUPOS.forEach((g,i)=>$("ctBs"+i).addEventListener("input",e=>{ bsVals[i]=e.target.value; }));
+    $("ctAvisos").innerHTML=(ok?"":`<li class="w">El corte del Grupo 3 tiene que ser mayor que el del Grupo 2 (entre 4 y 25).</li>`)+
+      `<li class="w">Al guardar, todos los camiones ya cargados se vuelven a clasificar con estos cortes según su CP, también en el Excel y en la planilla. El punto de partida de cada exportador y el reparto de los embarques no cambian, porque ya están cargados por grupo: si hace falta, corregilos aparte.</li>`;
+    return c;
+  };
+  $("ctC1").addEventListener("input",dibujar); $("ctC2").addEventListener("input",dibujar);
+  $("ctCalc").onclick=()=>{ const c1=leerCorte($("ctC1").value), c2=leerCorte($("ctC2").value); if(!(c2>c1)) return;
+    const f=x=>fmtCorte(bSeca(x));
+    [`hasta ${f(c1-0.01)}`,`de ${f(c1)} a ${f(c2-0.01)}`,`desde ${f(c2)}`].forEach((v,i)=>{ bsVals[i]=v; $("ctBs"+i).value=v; }); };
+  $("ctCerrar").onclick=()=>el.classList.add("hidden");
+  $("ctGuardar").onclick=async()=>{
+    const c=dibujar(); if(!c){ toast("Revisá los cortes: el del Grupo 3 tiene que ser mayor que el del Grupo 2."); return; }
+    if(c.c1===cortes.c1&&c.c2===cortes.c2&&c.bs.every((x,i)=>x===cortes.bs[i])){ el.classList.add("hidden"); return; }
+    if(!confirm(`¿Guardar los cortes nuevos?\n\nGrupo 1: ${textosCortes(c)[0]}\nGrupo 2: ${textosCortes(c)[1]}\nGrupo 3: ${textosCortes(c)[2]}\n\nTodos los camiones cargados se vuelven a clasificar.`)) return;
+    const b=$("ctGuardar"); b.disabled=true; b.textContent="Guardando…";
+    try{ await api("cortes",{cortes:{c1:c.c1,c2:c.c2,bs:c.bs.map(x=>x.trim())}}); estadoConectado(); el.classList.add("hidden"); render(); toast("Cortes guardados"); }
+    catch(err){ b.disabled=false; b.textContent="Guardar cortes"; toast(err instanceof ErrorPlanilla?err.message:"No se pudo guardar. Probá de nuevo."); }
+  };
+  dibujar();
+  el.classList.remove("hidden");
+  el.scrollIntoView({block:"nearest"});
 }
 
 /* ---------- Excel (ExcelJS) ---------- */
@@ -1234,7 +1308,7 @@ async function construirExcel(){
 
   /* Registro interno (para abrir en la app) */
   const wr=wb.addWorksheet("_registro",{state:"veryHidden"});
-  const json=JSON.stringify({v:4,emitido:ahora.toISOString(),campo:campoG,bases,cargas,embarques});
+  const json=JSON.stringify({v:5,emitido:ahora.toISOString(),campo:campoG,bases,cargas,embarques,cortes});
   for(let i=0,r=1;i<json.length;i+=30000,r++) wr.getCell(r,1).value=json.slice(i,i+30000);
 
   return await wb.xlsx.writeBuffer();
@@ -1271,6 +1345,7 @@ $("embCard").addEventListener("click",e=>{
 $("tabs").addEventListener("click",e=>{ const b=e.target.closest("[data-v]"); if(!b) return; vista=b.dataset.v; render(); });
 $("btnBase").onclick=()=>{ renderBaseForm(); $("baseCard").classList.remove("hidden"); $("baseCard").scrollIntoView({block:"nearest"}); };
 $("btnExport").onclick=exportar;
+$("btnCortes").onclick=()=>{ if(versionScript&&versionScript<5){ toast("Para cambiar los cortes hay que actualizar el script de la planilla (Codigo.gs nuevo)."); return; } renderCortesForm(); };
 function setStatus(msg,warn){ const s=$("status"); s.textContent=msg; s.classList.toggle("w",!!warn); s.classList.toggle("hidden",!msg); }
 
 /* ---------- pantalla de conexión ---------- */
