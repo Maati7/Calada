@@ -324,11 +324,16 @@ function exportadores(){
 function camionesTodos(){ const o=[]; for(const c of cargas) for(const t of c.camiones||[]) o.push({...t,fecha:c.fecha,carga:c.id}); return o; }
 
 function totales(camiones){
-  const t={g1:{kg:0,kgcp:0,n:0},g2:{kg:0,kgcp:0,n:0},g3:{kg:0,kgcp:0,n:0},sin:{kg:0,n:0}};
-  for(const c of camiones){ const g=grupoDe(c.cp,c.fecha||c.f), k=kgDe(c);
-    if(g){ t[g].kg+=k; t[g].kgcp+=k*c.cp; t[g].n++; } else { t.sin.kg+=k; t.sin.n++; } }
+  const z=()=>({kg:0,kgcp:0,n:0,kph:0,kgph:0}), t={g1:z(),g2:z(),g3:z(),sin:z()};
+  for(const c of camiones){ const g=grupoDe(c.cp,c.fecha||c.f), k=kgDe(c), x=t[g||"sin"];
+    x.kg+=k; x.n++; if(g) x.kgcp+=k*c.cp;
+    if(c.ph>0){ x.kph+=k; x.kgph+=k*c.ph; } }
   return t;
 }
+// PH promedio ponderado por toneladas (solo camiones con PH)
+const phDe=x=>x&&x.kph?x.kgph/x.kph:null;
+const phTot=t=>{ let k=0,s=0; for(const g of ["g1","g2","g3","sin"]){ k+=t[g].kph||0; s+=t[g].kgph||0; } return k?s/k:null; };
+const fmtPh=n=>n==null||!isFinite(n)?"–":n.toLocaleString("es-AR",{minimumFractionDigits:1,maximumFractionDigits:1});
 function acumulado(v=vista){
   const a=totales(camionesTodos().filter(t=>enVista(t,v)));
   for(const [e,b] of Object.entries(bases)) if(v==="global"||e===v)
@@ -409,28 +414,29 @@ async function actualizar(silencioso){
 }
 function estadoConectado(){
   const h=ultimaLectura?ultimaLectura.toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit",hour12:false}):"";
-  const viejo=versionScript&&versionScript<6;
-  setStatus(`Conectado a la planilla. Actualizado a las ${h}.`+(viejo?` Falta actualizar el script de la planilla (Codigo.gs nuevo) para ${versionScript<4?"registrar embarques y ":""}cambiar los cortes de los grupos.`:""),viejo);
+  const viejo=versionScript&&versionScript<7;
+  const falta=[versionScript<4?"registrar embarques":"",versionScript<6?"cambiar los cortes de los grupos":"","guardar el PH"].filter(Boolean).join(", ");
+  setStatus(`Conectado a la planilla. Actualizado a las ${h}.`+(viejo?` Falta actualizar el script de la planilla (Codigo.gs nuevo) para ${falta}.`:""),viejo);
 }
 
 /* ---------- dibujo ---------- */
 function tabla(t, conCamiones, ct){
   const totKg=sumKg(t), pt=promTot(t), et=etiquetasGrupo(ct||cortesActuales());
-  let h="<thead><tr><th>Grupo</th><th>Prot. 13,5</th><th>Base seca</th>"+(conCamiones?"<th>Cam.</th>":"")+"<th>Toneladas</th><th>%</th><th>Prom. B. 13,5</th><th>Prom. B. seca</th></tr></thead><tbody>";
+  let h="<thead><tr><th>Grupo</th><th>Prot. 13,5</th><th>Base seca</th>"+(conCamiones?"<th>Cam.</th>":"")+"<th>Toneladas</th><th>%</th><th>Prom. B. 13,5</th><th>Prom. B. seca</th><th>PH</th></tr></thead><tbody>";
   GRUPOS.forEach((g,gi)=>{ const r=t[g.id], p=r.kg?r.kgcp/r.kg:null;
-    h+=`<tr><td class="g"><span class="dot" style="background:var(--${g.id})"></span>${g.nombre}</td><td class="rng">${et[gi].cp}</td><td class="rng">${et[gi].bs}</td>${conCamiones?`<td>${r.n}</td>`:""}<td>${fmtKg(r.kg)}</td><td>${fmtPct(totKg?r.kg/totKg*100:0)}</td><td>${fmtCp(p)}</td><td>${p==null?"–":fmtCp(bSeca(p))}</td></tr>`; });
-  if(t.sin.n||t.sin.kg) h+=`<tr class="sin"><td><span class="dot" style="background:var(--sincp)"></span>Sin CP</td><td class="rng" colspan="2">sin análisis cargado</td>${conCamiones?`<td>${t.sin.n}</td>`:""}<td>${fmtKg(t.sin.kg)}</td><td>${fmtPct(totKg?t.sin.kg/totKg*100:0)}</td><td>–</td><td>–</td></tr>`;
+    h+=`<tr><td class="g"><span class="dot" style="background:var(--${g.id})"></span>${g.nombre}</td><td class="rng">${et[gi].cp}</td><td class="rng">${et[gi].bs}</td>${conCamiones?`<td>${r.n}</td>`:""}<td>${fmtKg(r.kg)}</td><td>${fmtPct(totKg?r.kg/totKg*100:0)}</td><td>${fmtCp(p)}</td><td>${p==null?"–":fmtCp(bSeca(p))}</td><td>${fmtPh(phDe(r))}</td></tr>`; });
+  if(t.sin.n||t.sin.kg) h+=`<tr class="sin"><td><span class="dot" style="background:var(--sincp)"></span>Sin CP</td><td class="rng" colspan="2">sin análisis cargado</td>${conCamiones?`<td>${t.sin.n}</td>`:""}<td>${fmtKg(t.sin.kg)}</td><td>${fmtPct(totKg?t.sin.kg/totKg*100:0)}</td><td>–</td><td>–</td><td>${fmtPh(phDe(t.sin))}</td></tr>`;
   const nTot=GK.reduce((s,g)=>s+t[g].n,0)+t.sin.n;
-  h+=`<tr class="tot"><td>Total</td><td></td><td></td>${conCamiones?`<td>${nTot}</td>`:""}<td>${fmtKg(totKg)}</td><td>100 %</td><td>${fmtCp(pt)}</td><td>${pt==null?"–":fmtCp(bSeca(pt))}</td></tr></tbody>`;
+  h+=`<tr class="tot"><td>Total</td><td></td><td></td>${conCamiones?`<td>${nTot}</td>`:""}<td>${fmtKg(totKg)}</td><td>100 %</td><td>${fmtCp(pt)}</td><td>${pt==null?"–":fmtCp(bSeca(pt))}</td><td>${fmtPh(phTot(t))}</td></tr></tbody>`;
   return h;
 }
 function tablaExist(rec,emb){
   const ex=existencia(vista,rec,emb), totEx=Math.max(0,GKS.reduce((s,g)=>s+Math.max(0,ex[g].kg),0)), pt=promTot(ex);
-  const fila=(nom,dot,c1,c2,r,e,x,p,cls)=>`<tr${cls?` class="${cls}"`:""}><td class="g"><span class="dot" style="background:var(--${dot})"></span>${nom}</td><td class="rng">${c1}</td><td class="rng">${c2}</td><td>${fmtKg(r)}</td><td>${fmtKg(e)}</td><td class="${x<-500?"neg":"fuerte"}">${fmtKg(x)}</td><td>${fmtPct(totEx&&x>0?x/totEx*100:0)}</td><td>${fmtCp(p)}</td><td>${p==null?"–":fmtCp(bSeca(p))}</td></tr>`;
-  let h="<thead><tr><th>Grupo</th><th>Prot. 13,5</th><th>Base seca</th><th>Recibido</th><th>Embarcado</th><th>Existencia</th><th>%</th><th>Prom. B. 13,5</th><th>Prom. B. seca</th></tr></thead><tbody>";
-  for(const g of GRUPOS){ const p=rec[g.id].kg?rec[g.id].kgcp/rec[g.id].kg:null; h+=fila(g.nombre,g.id,g.cp,g.bs,rec[g.id].kg,emb[g.id].kg,ex[g.id].kg,p); }
-  if(rec.sin.kg||emb.sin.kg) h+=fila("Sin CP","sincp","sin análisis","",rec.sin.kg,emb.sin.kg,ex.sin.kg,null,"sin");
-  h+=`<tr class="tot"><td>Total</td><td></td><td></td><td>${fmtKg(sumKg(rec))}</td><td>${fmtKg(sumKg(emb))}</td><td>${fmtKg(sumKg(ex))}</td><td>100 %</td><td>${fmtCp(pt)}</td><td>${pt==null?"–":fmtCp(bSeca(pt))}</td></tr></tbody>`;
+  const fila=(nom,dot,c1,c2,r,e,x,p,cls,ph)=>`<tr${cls?` class="${cls}"`:""}><td class="g"><span class="dot" style="background:var(--${dot})"></span>${nom}</td><td class="rng">${c1}</td><td class="rng">${c2}</td><td>${fmtKg(r)}</td><td>${fmtKg(e)}</td><td class="${x<-500?"neg":"fuerte"}">${fmtKg(x)}</td><td>${fmtPct(totEx&&x>0?x/totEx*100:0)}</td><td>${fmtCp(p)}</td><td>${p==null?"–":fmtCp(bSeca(p))}</td><td>${fmtPh(ph)}</td></tr>`;
+  let h="<thead><tr><th>Grupo</th><th>Prot. 13,5</th><th>Base seca</th><th>Recibido</th><th>Embarcado</th><th>Existencia</th><th>%</th><th>Prom. B. 13,5</th><th>Prom. B. seca</th><th>PH</th></tr></thead><tbody>";
+  for(const g of GRUPOS){ const p=rec[g.id].kg?rec[g.id].kgcp/rec[g.id].kg:null; h+=fila(g.nombre,g.id,g.cp,g.bs,rec[g.id].kg,emb[g.id].kg,ex[g.id].kg,p,"",phDe(rec[g.id])); }
+  if(rec.sin.kg||emb.sin.kg) h+=fila("Sin CP","sincp","sin análisis","",rec.sin.kg,emb.sin.kg,ex.sin.kg,null,"sin",phDe(rec.sin));
+  h+=`<tr class="tot"><td>Total</td><td></td><td></td><td>${fmtKg(sumKg(rec))}</td><td>${fmtKg(sumKg(emb))}</td><td>${fmtKg(sumKg(ex))}</td><td>100 %</td><td>${fmtCp(pt)}</td><td>${pt==null?"–":fmtCp(bSeca(pt))}</td><td>${fmtPh(phTot(rec))}</td></tr></tbody>`;
   return h;
 }
 const nombreVista=v=>v==="global"?"Global (todos los exportadores)":v;
@@ -486,8 +492,8 @@ function render(){
 function tablaCamiones(cams){
   const rows=[...cams].sort((x,y)=>(x.cp||0)-(y.cp||0));
   const conExp=vista==="global"&&exportadores().length>1;
-  return `<div class="scroll"><table><thead><tr><th>Patente</th><th>CTG</th>${conExp?"<th>Exportador</th>":""}<th>Procedencia</th><th>CP</th><th>Grupo</th><th>Toneladas</th></tr></thead><tbody>`+
-    rows.map(c=>`<tr><td>${esc(c.p)}</td><td>${esc(c.ctg||"–")}</td>${conExp?`<td>${esc(corto(c.exp))}</td>`:""}<td>${esc(c.proc)}</td><td>${c.cp>0?fmtCp(c.cp):"–"}</td><td>${nombreGrupo(c.cp,c.fecha)}</td><td>${fmtKg(kgDe(c))}</td></tr>`).join("")+
+  return `<div class="scroll"><table><thead><tr><th>Patente</th><th>CTG</th>${conExp?"<th>Exportador</th>":""}<th>Procedencia</th><th>CP</th><th>PH</th><th>Grupo</th><th>Toneladas</th></tr></thead><tbody>`+
+    rows.map(c=>`<tr><td>${esc(c.p)}</td><td>${esc(c.ctg||"–")}</td>${conExp?`<td>${esc(corto(c.exp))}</td>`:""}<td>${esc(c.proc)}</td><td>${c.cp>0?fmtCp(c.cp):"–"}</td><td>${c.ph>0?fmtPh(c.ph):"–"}</td><td>${nombreGrupo(c.cp,c.fecha)}</td><td>${fmtKg(kgDe(c))}</td></tr>`).join("")+
     `</tbody></table></div>`;
 }
 
@@ -644,7 +650,7 @@ function leerArchivo(file){
         if(String(o.movimto||"").trim().toUpperCase()==="C"){ salidas++; continue; }
         camiones.push({c:String(o.codbarra||"").trim(),p:String(o.patente||"").trim(),f:fechaISO(o.fechatara),
           cp:num(o.cp),kg:num(o.ksnetos),kgp:num(o.netopto),proc:String(o.nomproce||"").trim(),prod,
-          ctg:String(o.ctaporte??"").trim(),exp:expDe(o)});
+          ctg:String(o.ctaporte??"").trim(),exp:expDe(o),ph:num(o.ph)});
       }
       if(!camiones.length&&!filasEmb.length) throw new Error(Object.keys(otros).length?"El listado no tiene camiones ni embarques de trigo (solo "+Object.keys(otros).join(", ")+").":"El archivo no tiene camiones.");
       prepararPendiente(file.name,camiones,filasEmb,otros,salidas);
@@ -667,7 +673,7 @@ function prepararRegistro(nombre,wb){
 
 function indiceCodigos(){
   const m=new Map();
-  for(const c of cargas)(c.camiones||[]).forEach((t,i)=>{ if(t.c) m.set(t.c,{carga:c.id,i,cp:t.cp}); });
+  for(const c of cargas)(c.camiones||[]).forEach((t,i)=>{ if(t.c) m.set(t.c,{carga:c.id,i,cp:t.cp,ph:t.ph}); });
   return m;
 }
 // Clave de cada registro de buque (no traen código de barra): día, exportador, kilos y n.º de aparición
@@ -691,17 +697,21 @@ function armarEmbarques(archivo,filasEmb){
 
 function prepararPendiente(archivo,camiones,filasEmb=[],otros={},salidas=0){
   const idx=indiceCodigos();
-  const nuevos=[], repetidos=[], completar=[];
+  const nuevos=[], repetidos=[], completar=[], completarPh=[];
   for(const t of camiones){
     const prev=t.c?idx.get(t.c):null;
     if(!prev) nuevos.push(t);
-    else if(!(prev.cp>0)&&t.cp>0) completar.push({...t,ref:prev});
-    else repetidos.push(t);
+    else {
+      if(!(prev.ph>0)&&t.ph>0) completarPh.push({c:t.c,ph:t.ph});
+      if(!(prev.cp>0)&&t.cp>0) completar.push({...t,ref:prev});
+      else repetidos.push(t);
+    }
   }
+  const phOk=!versionScript||versionScript>=7;
   const fechas=[...new Set(nuevos.map(t=>t.f).filter(Boolean))].sort();
   const productos=[...new Set(camiones.map(t=>t.prod).filter(Boolean))];
   const emb=armarEmbarques(archivo,filasEmb);
-  pendiente={tipo:"listado",archivo,nuevos,repetidos,completar,fechas,productos,embNuevos:emb.nuevos,embRepetidos:emb.repetidos,otros,salidas};
+  pendiente={tipo:"listado",archivo,nuevos,repetidos,completar,completarPh:phOk?completarPh:[],fechas,productos,embNuevos:emb.nuevos,embRepetidos:emb.repetidos,otros,salidas};
   renderPreview();
 }
 
@@ -718,6 +728,8 @@ function renderPreview(){
   for(const e of Object.keys(porExp)) if(!conocidos.has(e))
     notas.push(`<li class="w">Exportador nuevo (${esc(e)}): arranca en cero; si tenía toneladas antes, cargalas después en “Editar punto de partida”.</li>`);
   if(p.repetidos.length) notas.push(`<li class="w">${p.repetidos.length} camiones ya estaban cargados (mismo código de barra) y no se van a sumar de nuevo.</li>`);
+  if((p.completarPh||[]).length) notas.push(`<li class="o">${camTxt(p.completarPh.length)} que ya estaban cargados no tenían PH: se les completa con el de este listado.</li>`);
+  if(p.nuevos.length&&versionScript&&versionScript<7) notas.push(`<li class="w">El PH no se va a guardar hasta que actualices el script de la planilla (Codigo.gs nuevo).</li>`);
   if(p.completar.length) notas.push(`<li class="o">${p.completar.length} camiones que estaban sin CP ahora traen análisis: se les completa la proteína y pasan a su grupo.</li>`);
   if(t.sin.n) notas.push(`<li class="w">${camTxt(t.sin.n)} sin CP (${fmtKg(t.sin.kg)} tn). Podés cargar la proteína acá abajo; si no, quedan como “Sin CP” hasta que la completes.</li>`);
   const otros=Object.entries(p.otros||{});
@@ -729,7 +741,7 @@ function renderPreview(){
   if((p.embNuevos||[]).length&&!embOk) notas.push(`<li class="w">Para registrar embarques hay que actualizar el script de la planilla (Codigo.gs nuevo). Por ahora se suman solo las descargas.</li>`);
   if(p.fechas.length>1) notas.push(`<li class="w">El listado tiene camiones de ${p.fechas.length} días distintos. Cada uno se va a ver en su día.</li>`);
   const hayEmbP=embOk&&(p.embNuevos||[]).length>0;
-  const hay=p.nuevos.length||p.completar.length||hayEmbP;
+  const hay=p.nuevos.length||p.completar.length||(p.completarPh||[]).length||hayEmbP;
   const conExp=Object.keys(porExp).length>1;
   const editorEmb=hayEmbP?`<div class="cpbox embbox"><h3>Embarques: cómo se reparte por grupo</h3>
       <p class="meta">Por defecto se toma el grupo que corresponde al CP del listado. Si el buque se cargó con mercadería de varios grupos, corregí las toneladas de cada uno. Podés poner el nombre del buque.</p>
@@ -792,14 +804,14 @@ async function confirmar(){
   const btn=$("btnConfirm"); btn.disabled=true; btn.textContent="Guardando…";
   try{
     const porDia={};
-    for(const t of p.nuevos) (porDia[t.f||""] ||= []).push({c:t.c,p:t.p,cp:t.cp,kg:t.kg,kgp:t.kgp,proc:t.proc,ctg:t.ctg||"",exp:t.exp});
+    for(const t of p.nuevos) (porDia[t.f||""] ||= []).push({c:t.c,p:t.p,cp:t.cp,kg:t.kg,kgp:t.kgp,proc:t.proc,ctg:t.ctg||"",exp:t.exp,ph:t.ph||0});
     const ahora=new Date().toISOString();
     const nuevas=Object.entries(porDia).map(([f,cams])=>({id:nuevoId(f),archivo:p.archivo,fecha:f,cargadoEn:ahora,camiones:cams}));
-    await api("agregar",{cargas:nuevas,completar:p.completar.map(t=>({c:t.c,cp:t.cp})),...(embs.length?{embarques:embs}:{})});
+    await api("agregar",{cargas:nuevas,completar:p.completar.map(t=>({c:t.c,cp:t.cp})),...((p.completarPh||[]).length?{completarPh:p.completarPh}:{}),...(embs.length?{embarques:embs}:{})});
     estadoConectado();
     if(nuevas.length||embs.length) diaSel=[...nuevas.map(c=>c.fecha),...embs.map(e=>e.fecha)].sort().pop();
     pendiente=null; renderPreview(); render();
-    toast(embs.length?(nuevas.length?"Listado cargado: descargas sumadas y embarque restado":"Embarque registrado"):"Listado sumado al acumulado");
+    toast(embs.length?(nuevas.length?"Listado cargado: descargas sumadas y embarque restado":"Embarque registrado"):nuevas.length||p.completar.length?"Listado sumado al acumulado":"PH completado");
   }catch(err){
     btn.disabled=false; btn.textContent="Sumar al acumulado";
     toast(err instanceof ErrorPlanilla?err.message:"No se pudo guardar. Probá de nuevo.");
@@ -813,7 +825,7 @@ async function abrirRegistro(){
     const nb={};
     for(const [e,b] of Object.entries(d.bases||{})){ nb[e]={}; for(const g of GK) nb[e][g]={kg:num(b[g]&&b[g].kg),prom:num(b[g]&&b[g].prom)}; }
     const nc=d.cargas.map(c=>({id:c.id||nuevoId(c.fecha),archivo:c.archivo||"",fecha:c.fecha||"",cargadoEn:c.cargadoEn||"",
-      camiones:(c.camiones||[]).map(t=>({c:String(t.c||""),p:String(t.p||""),cp:num(t.cp),kg:num(t.kg),kgp:num(t.kgp),proc:String(t.proc||""),ctg:String(t.ctg||""),exp:String(t.exp||EXP_ANTERIOR)}))}));
+      camiones:(c.camiones||[]).map(t=>({c:String(t.c||""),p:String(t.p||""),cp:num(t.cp),kg:num(t.kg),kgp:num(t.kgp),proc:String(t.proc||""),ctg:String(t.ctg||""),exp:String(t.exp||EXP_ANTERIOR),ph:num(t.ph)}))}));
     await api("reemplazar",{bases:nb,campo:d.campo||"ksnetos",cargas:nc,embarques:d.embarques||[],...(d.cortes&&(!versionScript||versionScript>=6)?{cortes:normalizarCortes(d.cortes)}:{})});
     estadoConectado(); diaSel="";
     pendiente=null; renderPreview(); render();
@@ -1049,51 +1061,55 @@ async function construirExcel(){
 
     const P=23;
     const titulo=(r,txt,hasta)=>{ ws.mergeCells(r,2,r,hasta); const c=ws.getCell(r,2); c.value=txt; c.font={name:"Arial",size:13,bold:true,color:{argb:XC.verde}};
-      for(let k=2;k<=9;k++) ws.getCell(r,k).border={bottom:{style:"medium",color:{argb:XC.verde}}}; ws.getRow(r).height=22; };
+      for(let k=2;k<=10;k++) ws.getCell(r,k).border={bottom:{style:"medium",color:{argb:XC.verde}}}; ws.getRow(r).height=22; };
     const encab=(r,cols)=>{ cols.forEach((val,i)=>{ const c=ws.getCell(r,i+2); c.value=val; c.font={...F,bold:true,color:{argb:"FFFFFFFF"}}; c.fill=fill(XC.verde);
       c.alignment={horizontal:i<3?"left":"right",vertical:"middle",wrapText:true}; }); ws.getRow(r).height=28; };
     const etDia=etiquetasGrupo(cortesPara(dia));
     const filaGrupo=(r,idx,cells,et)=>{
       const g=GRUPOS[idx]||null, col=g?XC[g.id]:XC.sin, tint=g?XC[g.id+"t"]:XC.sint, lb=g?((et||[])[idx]||g):null;
-      for(let k=2;k<=9;k++){ const c=ws.getCell(r,k); c.font={...F,italic:!g}; c.border={bottom:thin(XC.linea)}; c.alignment={vertical:"middle",horizontal:k<=4?"left":"right"}; }
+      for(let k=2;k<=10;k++){ const c=ws.getCell(r,k); c.font={...F,italic:!g}; c.border={bottom:thin(XC.linea)}; c.alignment={vertical:"middle",horizontal:k<=4?"left":"right"}; }
       const b=ws.getCell(r,2); b.value=g?g.nombre:"Sin CP"; b.font={...F,bold:true,italic:!g}; b.fill=fill(tint); b.border={left:{style:"thick",color:{argb:col}},bottom:thin(XC.linea)};
       ws.getCell(r,3).value=g?lb.cp:"sin análisis"; ws.getCell(r,3).font={...F,italic:!g,color:{argb:XC.gris}};
       ws.getCell(r,4).value=g?lb.bs:""; ws.getCell(r,4).font={...F,italic:!g,color:{argb:XC.gris}};
       for(const [k,val] of Object.entries(cells)) ws.getCell(r,+k).value=val;
-      ws.getCell(r,5).numFmt="0"; ws.getCell(r,6).numFmt="#,##0"; ws.getCell(r,7).numFmt="0.0%"; ws.getCell(r,8).numFmt="0.00"; ws.getCell(r,9).numFmt="0.00";
+      ws.getCell(r,5).numFmt="0"; ws.getCell(r,6).numFmt="#,##0"; ws.getCell(r,7).numFmt="0.0%"; ws.getCell(r,8).numFmt="0.00"; ws.getCell(r,9).numFmt="0.00"; ws.getCell(r,10).numFmt="0.0";
       if(!g){ ws.getCell(r,8).value="–"; ws.getCell(r,9).value="–"; }
       ws.getRow(r).height=19;
     };
-    const filaTotal=r=>{ for(let k=2;k<=9;k++){ const c=ws.getCell(r,k); c.font={...F,bold:true,size:11}; c.border={top:{style:"medium",color:{argb:XC.ink}}}; c.alignment={horizontal:k<=4?"left":"right",vertical:"middle"}; }
-      ws.getCell(r,2).value="Total"; ws.getCell(r,5).numFmt="0"; ws.getCell(r,6).numFmt="#,##0"; ws.getCell(r,7).numFmt="0.0%"; ws.getCell(r,8).numFmt="0.00"; ws.getCell(r,9).numFmt="0.00"; ws.getRow(r).height=21; };
+    const filaTotal=r=>{ for(let k=2;k<=10;k++){ const c=ws.getCell(r,k); c.font={...F,bold:true,size:11}; c.border={top:{style:"medium",color:{argb:XC.ink}}}; c.alignment={horizontal:k<=4?"left":"right",vertical:"middle"}; }
+      ws.getCell(r,2).value="Total"; ws.getCell(r,5).numFmt="0"; ws.getCell(r,6).numFmt="#,##0"; ws.getCell(r,7).numFmt="0.0%"; ws.getCell(r,8).numFmt="0.00"; ws.getCell(r,9).numFmt="0.00"; ws.getCell(r,10).numFmt="0.0"; ws.getRow(r).height=21; };
+    // PH: promedio ponderado de los camiones con PH (hoja Camiones, columna M)
+    const phF=filtro=>`IFERROR(SUMPRODUCT(${filtro}${filtroP}*(${R("M")}>0)*${R("I")}*${R("M")})/SUMPRODUCT(${filtro}${filtroP}*(${R("M")}>0)*${R("I")}),"")`;
+    const phV=x=>{ const v=phDe(x); return v==null?"":+v.toFixed(2); };
     const seca=(r,x)=>res(x==null?"":+bSeca(x).toFixed(4),`IF(H${r}="","",H${r}*100/86.5)`);
 
     // Acumulado (filas 5 a 11)
     titulo(5,"Acumulado",9);
-    encab(6,["Grupo","Prot. 13,5","Base seca","","Toneladas","%","Promedio CP B. 13,5","Promedio CP B. seca"]);
+    encab(6,["Grupo","Prot. 13,5","Base seca","","Toneladas","%","Promedio CP B. 13,5","Promedio CP B. seca","Promedio PH"]);
     const totA=sumKg(a);
     GRUPOS.forEach((g,i)=>{ const r=7+i, pr=P+1+i, x=a[g.id], p=x.kg?x.kgcp/x.kg:null;
       filaGrupo(r,i,{
         6:res(aTn(x.kg),`F${pr}+SUMIFS(${R("I")},${R("F")},"${g.nombre}"${filtroS})`),
         7:res(totA?x.kg/totA:0,`IF($F$11=0,0,F${r}/$F$11)`),
         8:res(p==null?"":+p.toFixed(4),`IF(F${r}=0,"",(F${pr}*H${pr}+SUMPRODUCT((${R("F")}="${g.nombre}")${filtroP}*${R("I")}*${R("E")}))/F${r})`),
-        9:seca(r,p)});
+        9:seca(r,p),10:res(phV(x),phF(`(${R("F")}="${g.nombre}")`))});
     });
-    filaGrupo(10,-1,{6:res(aTn(a.sin.kg),`SUMIFS(${R("I")},${R("F")},"Sin CP"${filtroS})`),7:res(totA?a.sin.kg/totA:0,`IF($F$11=0,0,F10/$F$11)`)});
+    filaGrupo(10,-1,{6:res(aTn(a.sin.kg),`SUMIFS(${R("I")},${R("F")},"Sin CP"${filtroS})`),7:res(totA?a.sin.kg/totA:0,`IF($F$11=0,0,F10/$F$11)`),10:res(phV(a.sin),phF(`(${R("F")}="Sin CP")`))});
     filaTotal(11);
     const pA=promTot(a);
     ws.getCell("F11").value=res(aTn(totA),"SUM(F7:F10)");
     ws.getCell("G11").value=res(totA?1:0,"IF(F11=0,0,SUM(G7:G10))");
     ws.getCell("H11").value=res(pA==null?"":+pA.toFixed(4),`IF(SUM(F7:F9)=0,"",SUMPRODUCT(F7:F9,H7:H9)/SUM(F7:F9))`);
     ws.getCell("I11").value=seca(11,pA);
+    { const v=phTot(a); ws.getCell("J11").value=res(v==null?"":+v.toFixed(2),phF(`(${R("F")}<>"")`)); }
 
     // Del día (filas 13 a 19)
     ws.mergeCells("B13:F13"); ws.getRow(13).height=22;
     ws.getCell("B13").value="Del día"; ws.getCell("B13").font={name:"Arial",size:13,bold:true,color:{argb:XC.verde}};
     ws.getCell("G13").value="Fecha"; ws.getCell("G13").font={...F,color:{argb:XC.gris}}; ws.getCell("G13").alignment={horizontal:"right",vertical:"middle"};
     const fd=ws.getCell("H13"); fd.value=dia?fechaUTC(dia):""; fd.numFmt="dd/mm/yyyy"; fd.font={...F,bold:true,size:11}; fd.alignment={horizontal:"right",vertical:"middle"};
-    for(let k=2;k<=9;k++) ws.getCell(13,k).border={bottom:{style:"medium",color:{argb:XC.verde}}};
-    encab(14,["Grupo","Prot. 13,5","Base seca","Camiones","Toneladas","%","Promedio CP B. 13,5","Promedio CP B. seca"]);
+    for(let k=2;k<=10;k++) ws.getCell(13,k).border={bottom:{style:"medium",color:{argb:XC.verde}}};
+    encab(14,["Grupo","Prot. 13,5","Base seca","Camiones","Toneladas","%","Promedio CP B. 13,5","Promedio CP B. seca","Promedio PH"]);
     const totD=sumKg(d), D=`,${R("A")},$H$13`;
     GRUPOS.forEach((g,i)=>{ const r=15+i, x=d[g.id], p=x.kg?x.kgcp/x.kg:null;
       filaGrupo(r,i,{
@@ -1101,9 +1117,9 @@ async function construirExcel(){
         6:res(aTn(x.kg),`SUMIFS(${R("I")},${R("F")},"${g.nombre}"${D}${filtroS})`),
         7:res(totD?x.kg/totD:0,`IF($F$19=0,0,F${r}/$F$19)`),
         8:res(p==null?"":+p.toFixed(4),`IF(F${r}=0,"",SUMPRODUCT((${R("F")}="${g.nombre}")*(${R("A")}=$H$13)${filtroP}*${R("I")}*${R("E")})/F${r})`),
-        9:seca(r,p)},etDia);
+        9:seca(r,p),10:res(phV(x),phF(`(${R("F")}="${g.nombre}")*(${R("A")}=$H$13)`))},etDia);
     });
-    filaGrupo(18,-1,{5:res(d.sin.n,`COUNTIFS(${R("F")},"Sin CP"${D}${filtroS})`),6:res(aTn(d.sin.kg),`SUMIFS(${R("I")},${R("F")},"Sin CP"${D}${filtroS})`),7:res(totD?d.sin.kg/totD:0,`IF($F$19=0,0,F18/$F$19)`)});
+    filaGrupo(18,-1,{5:res(d.sin.n,`COUNTIFS(${R("F")},"Sin CP"${D}${filtroS})`),6:res(aTn(d.sin.kg),`SUMIFS(${R("I")},${R("F")},"Sin CP"${D}${filtroS})`),7:res(totD?d.sin.kg/totD:0,`IF($F$19=0,0,F18/$F$19)`),10:res(phV(d.sin),phF(`(${R("F")}="Sin CP")*(${R("A")}=$H$13)`))});
     filaTotal(19);
     const pD=promTot(d);
     ws.getCell("E19").value=res(GK.reduce((s,g)=>s+d[g].n,0)+d.sin.n,"SUM(E15:E18)");
@@ -1111,6 +1127,7 @@ async function construirExcel(){
     ws.getCell("G19").value=res(totD?1:0,"IF(F19=0,0,SUM(G15:G18))");
     ws.getCell("H19").value=res(pD==null?"":+pD.toFixed(4),`IF(SUM(F15:F17)=0,"",SUMPRODUCT(F15:F17,H15:H17)/SUM(F15:F17))`);
     ws.getCell("I19").value=seca(19,pD);
+    { const v=phTot(d); ws.getCell("J19").value=res(v==null?"":+v.toFixed(2),phF(`(${R("F")}<>"")*(${R("A")}=$H$13)`)); }
     ws.getCell("B20").value="Para ver otro día, cambiá la fecha de la celda H13."; ws.getCell("B20").font={...F,size:9,italic:true,color:{argb:XC.gris}};
 
     // Punto de partida (filas 22 a 26)
@@ -1178,7 +1195,7 @@ async function construirExcel(){
     // Gráfico de torta (existencia si hubo embarques), a la derecha de los cuadros
     const conEmb=hayEmb(v);
     const img=wb.addImage({base64:graficoTorta(conEmb?ex:a,`${exp?corto(exp):"Global"}: ${conEmb?"existencia":"acumulado"} por grupo`),extension:"png"});
-    ws.addImage(img,{tl:{col:9.3,row:4},ext:{width:448,height:264}});
+    ws.addImage(img,{tl:{col:11.3,row:4},ext:{width:448,height:264}});
   }
 
   const ps={orientation:"landscape",fitToPage:true,fitToWidth:1,fitToHeight:0,paperSize:9,margins:{left:.5,right:.5,top:.6,bottom:.6,header:.3,footer:.3}};
@@ -1192,9 +1209,9 @@ async function construirExcel(){
   (function(ws){
     const FR={name:"Arial",size:12};
     const CELESTE="FFDBEEF3", OLIVA="FFEBF1DE";
-    ws.columns=[{width:2},{width:12},{width:14},{width:16.5},{width:12},{width:13},{width:13},{width:9},{width:11},{width:11},
+    ws.columns=[{width:2},{width:12},{width:14},{width:16.5},{width:12},{width:13},{width:13},{width:9},{width:11},{width:11},{width:9},
       {width:3},{width:1.5},{width:9},{width:9},{width:9},{width:9},{width:9},{width:9},{width:1.5}];
-    const FIN=19;   // última columna usada (S)
+    const FIN=20;   // última columna usada (T)
     const ult=[...new Set([...cargas.map(c=>c.fecha),...embarques.map(e=>e.fecha)].filter(Boolean))].sort().pop()||"";
     const banda=(r,desde,hasta,color)=>{ for(let k=desde;k<=hasta;k++) ws.getCell(r,k).fill=fill(color); };
 
@@ -1202,8 +1219,8 @@ async function construirExcel(){
     ws.getRow(1).height=6;
     ws.getRow(2).height=52; banda(2,2,FIN,CELESTE);
     const t=ws.getCell("B2"); t.value="Resumen: trigo por proteína"; t.font={name:"Arial",size:20,bold:true,color:{argb:XC.ink}}; t.alignment={vertical:"bottom"};
-    ws.addImage(wb.addImage({base64:LOGO_JPG,extension:"jpeg"}),{tl:{col:14.3,row:1.12},ext:{width:202,height:60}});
-    ws.mergeCells("B3:R3");
+    ws.addImage(wb.addImage({base64:LOGO_JPG,extension:"jpeg"}),{tl:{col:15.3,row:1.12},ext:{width:202,height:60}});
+    ws.mergeCells("B3:S3");
     const s=ws.getCell("B3"); s.value=`En toneladas. Peso: ${CAMPOS[kgCampo].toLowerCase()}. Existencia = recibido − embarcado. Emitido el ${emitidoTxt}.`;
     s.font={...FR,size:11,color:{argb:XC.gris}}; s.alignment={vertical:"middle"}; ws.getRow(3).height=26;
     ws.getRow(4).height=8;
@@ -1213,7 +1230,7 @@ async function construirExcel(){
 
     // Un bloque: franja de título, tabla de 9 columnas y fila de total; con torta enmarcada a la derecha
     const bloque=(r0,titulo,italica,hdr,filas,fmts,tt,torta)=>{
-      alto(r0,26); banda(r0,2,10,OLIVA);
+      alto(r0,26); banda(r0,2,11,OLIVA);
       const c0=ws.getCell(r0,2); c0.value=titulo; c0.font={...FR,size:13,bold:true,italic:italica,color:{argb:XC.verde}}; c0.alignment={vertical:"middle"};
       alto(r0+1,32);
       hdr.forEach((v,i)=>{ const c=ws.getCell(r0+1,i+2); c.value=v; c.font={...FR,size:11,bold:true,color:{argb:"FFFFFFFF"}}; c.fill=fill(XC.verde); c.alignment={horizontal:"center",vertical:"middle",wrapText:true}; });
@@ -1225,15 +1242,15 @@ async function construirExcel(){
           c.font={...FR,bold:esTot||k===0||(hdr[k]==="Existencia"),italic:esSin,color:{argb:neg?"FFB3261E":(k===1||k===2)&&!esTot?XC.gris:XC.ink}};
           if(k>=3) c.numFmt=fmts[k-3];
           if(esTot){ c.fill=fill(OLIVA); c.border={top:{style:"medium",color:{argb:XC.ink}},bottom:{style:"medium",color:{argb:XC.ink}},
-            left:k===0?{style:"medium",color:{argb:XC.ink}}:undefined,right:k===8?{style:"medium",color:{argb:XC.ink}}:undefined}; }
+            left:k===0?{style:"medium",color:{argb:XC.ink}}:undefined,right:k===9?{style:"medium",color:{argb:XC.ink}}:undefined}; }
           else c.border={bottom:thin(XC.linea)}; });
         if(!esTot){ const b=ws.getCell(r,2); b.fill=fill(g?XC[g.id+"t"]:XC.sint); b.border={left:{style:"thick",color:{argb:g?XC[g.id]:XC.sin}},bottom:thin(XC.linea)}; }
       });
       if(torta){
-        for(let r=r0;r<=r0+6;r++) banda(r,12,FIN,OLIVA);
+        for(let r=r0;r<=r0+6;r++) banda(r,13,FIN,OLIVA);
         const hPx=Math.round((26+32+21*4+23)*4/3)-14;   // alto del bloque en píxeles, con un margen
         const wPx=Math.round(hPx*1.72);
-        ws.addImage(wb.addImage({base64:graficoTorta(tt,torta,430,250),extension:"png"}),{tl:{col:12.15,row:r0-1+0.25},ext:{width:wPx,height:hPx}});
+        ws.addImage(wb.addImage({base64:graficoTorta(tt,torta,430,250),extension:"png"}),{tl:{col:13.15,row:r0-1+0.25},ext:{width:wPx,height:hPx}});
       }
       return r0+7;
     };
@@ -1250,11 +1267,12 @@ async function construirExcel(){
           res(aTn(rec),`${H}F${src}`), res(aTn(emb),`${H}G${src}`), res(aTn(x),`${H}H${src}`),
           res(g?(posEx?Math.max(0,x)/posEx:0):(posEx?1:0),`${H}I${src}`),
           i===3?"–":res(p==null?"":+p.toFixed(4),`IF(${H}J${src}="","",${H}J${src})`),
-          i===3?"–":res(p==null?"":+bSeca(p).toFixed(4),`IF(${H}K${src}="","",${H}K${src})`)];
+          i===3?"–":res(p==null?"":+bSeca(p).toFixed(4),`IF(${H}K${src}="","",${H}K${src})`),
+          (()=>{ const phs=i===4?phTot(a):phDe(g==="sin"?a.sin:a[g]), fila=[7,8,9,10,11][i]; return res(phs==null?"":+phs.toFixed(2),`IF(${H}J${fila}="","",${H}J${fila})`); })()];
       });
       const conEmb=hayEmb(v);
-      return bloque(r0,titulo,italica,["Grupo","Prot. 13,5","Base seca","Recibido","Embarcado","Existencia","%","Prom. CP B. 13,5","Prom. CP B. seca"],
-        filas,["#,##0","#,##0","#,##0","0.0%","0.00","0.00"],conEmb?ex:a,torta.replace("{q}",conEmb?"existencia":"toneladas"));
+      return bloque(r0,titulo,italica,["Grupo","Prot. 13,5","Base seca","Recibido","Embarcado","Existencia","%","Prom. CP B. 13,5","Prom. CP B. seca","Prom. PH"],
+        filas,["#,##0","#,##0","#,##0","0.0%","0.00","0.00","0.0"],conEmb?ex:a,torta.replace("{q}",conEmb?"existencia":"toneladas"));
     };
 
     // Del día (global): camiones, recibido y embarcado de ese día
@@ -1270,10 +1288,11 @@ async function construirExcel(){
           g?res(aTn(emDia[g]),`SUMIFS(${RE(COLEMB[g])},${RE("A")},${G}$H$13)`):res(aTn(repTotal(emDia)),`SUM(G${r0+2}:G${r0+5})`),
           res(g?(totD?x.kg/totD:0):(totD?1:0),`${G}G${src}`),
           i===3?"–":res(p==null?"":+p.toFixed(4),`IF(${G}H${src}="","",${G}H${src})`),
-          i===3?"–":res(p==null?"":+bSeca(p).toFixed(4),`IF(${G}I${src}="","",${G}I${src})`)];
+          i===3?"–":res(p==null?"":+bSeca(p).toFixed(4),`IF(${G}I${src}="","",${G}I${src})`),
+          (()=>{ const phs=i===4?phTot(d):phDe(g==="sin"?d.sin:d[g]); return res(phs==null?"":+phs.toFixed(2),`IF(${G}J${src}="","",${G}J${src})`); })()];
       });
-      return bloque(r0,titulo,true,["Grupo","Prot. 13,5","Base seca","Camiones","Recibido","Embarcado","%","Prom. CP B. 13,5","Prom. CP B. seca"],
-        filas,["0","#,##0","#,##0","0.0%","0.00","0.00"],d,`Global del día ${dia?fechaCorta(dia):""}: recibido por grupo`);
+      return bloque(r0,titulo,true,["Grupo","Prot. 13,5","Base seca","Camiones","Recibido","Embarcado","%","Prom. CP B. 13,5","Prom. CP B. seca","Prom. PH"],
+        filas,["0","#,##0","#,##0","0.0%","0.00","0.00","0.0"],d,`Global del día ${dia?fechaCorta(dia):""}: recibido por grupo`);
     };
     const divisor=r=>{ alto(r,10); alto(r+1,3); banda(r+1,2,FIN,XC.verde); alto(r+2,10); return r+3; };
 
@@ -1304,8 +1323,8 @@ async function construirExcel(){
 
   /* Por día (una fila por día y exportador) */
   const wd=wb.addWorksheet("Por día",{views:[{state:"frozen",ySplit:1,showGridLines:false}],properties:{tabColor:{argb:XC.g1}},pageSetup:{...ps,printTitlesRow:"1:1"}});
-  const hdD=["Fecha","Exportador","Camiones","Grupo 1 tn","Grupo 2 tn","Grupo 3 tn","Sin CP tn","Total tn","Prom. CP B. 13,5","Prom. CP B. seca"];
-  wd.columns=[{width:12},{width:16},{width:10},{width:12},{width:12},{width:12},{width:11},{width:12},{width:13},{width:13}];
+  const hdD=["Fecha","Exportador","Camiones","Grupo 1 tn","Grupo 2 tn","Grupo 3 tn","Sin CP tn","Total tn","Prom. CP B. 13,5","Prom. CP B. seca","Prom. PH"];
+  wd.columns=[{width:12},{width:16},{width:10},{width:12},{width:12},{width:12},{width:11},{width:12},{width:13},{width:13},{width:10}];
   const hr=wd.getRow(1); hdD.forEach((val,i)=>{ const c=hr.getCell(i+1); c.value=val; c.font={...F,bold:true,color:{argb:"FFFFFFFF"}}; c.fill=fill(XC.verde); c.alignment={horizontal:i<2?"left":"right",vertical:"middle",wrapText:true}; });
   hr.height=30;
   const pares=[]; const vistos=new Set();
@@ -1321,15 +1340,17 @@ async function construirExcel(){
     const p=promTot(td);
     row.getCell(9).value=res(p==null?"":+p.toFixed(4),`IF(SUM(D${r}:F${r})=0,"",SUMPRODUCT((${R("A")}=$A${r})*(${R("L")}=$B${r})*(${R("F")}<>"Sin CP")*${R("I")}*${R("E")})/SUM(D${r}:F${r}))`);
     row.getCell(10).value=res(p==null?"":+bSeca(p).toFixed(4),`IF(I${r}="","",I${r}*100/86.5)`);
-    for(let c=1;c<=10;c++){ const cell=row.getCell(c); cell.font={...F}; cell.border={bottom:thin(XC.linea)}; if(i%2) cell.fill=fill(XC.zebra); if(c>=4&&c<=8) cell.numFmt="#,##0"; }
-    row.getCell(8).font={...F,bold:true}; row.getCell(9).numFmt="0.00"; row.getCell(10).numFmt="0.00"; row.getCell(3).numFmt="0";
+    { const v=phTot(td); row.getCell(11).value=res(v==null?"":+v.toFixed(2),`IFERROR(SUMPRODUCT((${R("A")}=$A${r})*(${R("L")}=$B${r})*(${R("M")}>0)*${R("I")}*${R("M")})/SUMPRODUCT((${R("A")}=$A${r})*(${R("L")}=$B${r})*(${R("M")}>0)*${R("I")}),"")`); }
+    for(let c=1;c<=11;c++){ const cell=row.getCell(c); cell.font={...F}; cell.border={bottom:thin(XC.linea)}; if(i%2) cell.fill=fill(XC.zebra); if(c>=4&&c<=8) cell.numFmt="#,##0"; }
+    row.getCell(8).font={...F,bold:true}; row.getCell(9).numFmt="0.00"; row.getCell(10).numFmt="0.00"; row.getCell(11).numFmt="0.0"; row.getCell(3).numFmt="0";
   });
   const rt=pares.length+2, last=Math.max(2,pares.length+1), trow=wd.getRow(rt);
   trow.getCell(1).value="Total";
   [3,4,5,6,7,8].forEach(c=>{ const L=String.fromCharCode(64+c); trow.getCell(c).value={formula:`SUM(${L}2:${L}${last})`}; trow.getCell(c).numFmt=c===3?"0":"#,##0"; });
   trow.getCell(9).value={formula:`IF(SUM(D2:F${last})=0,"",SUMPRODUCT((${R("F")}<>"Sin CP")*${R("I")}*${R("E")})/SUM(D2:F${last}))`}; trow.getCell(9).numFmt="0.00";
   trow.getCell(10).value={formula:`IF(I${rt}="","",I${rt}*100/86.5)`}; trow.getCell(10).numFmt="0.00";
-  for(let c=1;c<=10;c++){ const cell=trow.getCell(c); cell.font={...F,bold:true,size:11}; cell.border={top:{style:"medium",color:{argb:XC.ink}}}; }
+  trow.getCell(11).value={formula:`IFERROR(SUMPRODUCT((${R("M")}>0)*${R("I")}*${R("M")})/SUMPRODUCT((${R("M")}>0)*${R("I")}),"")`}; trow.getCell(11).numFmt="0.0";
+  for(let c=1;c<=11;c++){ const cell=trow.getCell(c); cell.font={...F,bold:true,size:11}; cell.border={top:{style:"medium",color:{argb:XC.ink}}}; }
   wd.getCell(`A${rt+2}`).value="Solo los listados cargados en la app (no incluye el punto de partida).";
   wd.getCell(`A${rt+2}`).font={...F,size:9,italic:true,color:{argb:XC.gris}};
 
@@ -1356,17 +1377,17 @@ async function construirExcel(){
   const wc=wb.addWorksheet("Camiones",{views:[{state:"frozen",ySplit:1}],properties:{tabColor:{argb:XC.g3}},pageSetup:{...ps,printTitlesRow:"1:1"}});
   wc.columns=[{header:"Fecha",width:12},{header:"Patente",width:11},{header:"Código barra",width:13},{header:"Procedencia",width:22},
     {header:"CP",width:7},{header:"Grupo",width:10},{header:"ksnetos (kg)",width:13},{header:"netopto (kg)",width:13},
-    {header:`Toneladas (${kgCampo})`,width:18},{header:"CTG",width:14},{header:"Exportador",width:30},{header:"Exportador (corto)",width:16}];
+    {header:`Toneladas (${kgCampo})`,width:18},{header:"CTG",width:14},{header:"Exportador",width:30},{header:"Exportador (corto)",width:16},{header:"PH",width:7}];
   const h1=wc.getRow(1); h1.eachCell(c=>{ c.font={...F,bold:true,color:{argb:"FFFFFFFF"}}; c.fill=fill(XC.verde); c.alignment={vertical:"middle",horizontal:"center",wrapText:true}; }); h1.height=28;
   cams.forEach(t=>{
     const g=grupoDe(t.cp,t.fecha), cd=/^\d+$/.test(t.c)?+t.c:t.c;
     const row=wc.addRow([t.fecha?fechaUTC(t.fecha):"",t.p,cd,t.proc,t.cp>0?t.cp:null,nombreGrupo(t.cp,t.fecha),t.kg,t.kgp,aTn(kgDe(t)),
-      t.ctg?(/^\d+$/.test(t.ctg)?+t.ctg:t.ctg):"",t.exp,corto(t.exp)]);
+      t.ctg?(/^\d+$/.test(t.ctg)?+t.ctg:t.ctg):"",t.exp,corto(t.exp),t.ph>0?t.ph:null]);
     row.eachCell({includeEmpty:true},c=>{ c.font={...F}; c.border={bottom:thin(XC.linea)}; });
-    row.getCell(1).numFmt="dd/mm/yyyy"; row.getCell(5).numFmt="0.0"; row.getCell(7).numFmt="#,##0"; row.getCell(8).numFmt="#,##0"; row.getCell(9).numFmt="#,##0"; row.getCell(10).numFmt="0";
+    row.getCell(1).numFmt="dd/mm/yyyy"; row.getCell(5).numFmt="0.0"; row.getCell(7).numFmt="#,##0"; row.getCell(8).numFmt="#,##0"; row.getCell(9).numFmt="#,##0"; row.getCell(10).numFmt="0"; row.getCell(13).numFmt="0.0";
     const gc=row.getCell(6); gc.fill=fill(g?XC[g+"t"]:XC.sint); gc.font={...F,bold:!!g,italic:!g,color:{argb:g?XC.ink:XC.gris}};
   });
-  wc.autoFilter={from:"A1",to:`L${Math.max(1,cams.length+1)}`};
+  wc.autoFilter={from:"A1",to:`M${Math.max(1,cams.length+1)}`};
 
   /* Registro interno (para abrir en la app) */
   const wr=wb.addWorksheet("_registro",{state:"veryHidden"});
