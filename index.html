@@ -172,6 +172,7 @@ table.ct-prev td input{width:100%;min-width:9rem;text-align:left}
     <div class="actions">
       <button id="btnActualizar">Actualizar</button>
       <button id="btnExport" class="hidden">Descargar Excel</button>
+      <button id="btnInforme" class="hidden" title="Cuadro del día y existencia de COFCO, para el día elegido en “Del día”">Informe COFCO</button>
       <button id="btnBase">Editar punto de partida</button>
       <button id="btnCortes">Grupos de proteína</button>
     </div>
@@ -484,6 +485,7 @@ function render(){
   renderSinCP();
   const hay=!!conn&&(cargas.length||embarques.length||Object.keys(bases).length);
   $("btnExport").classList.toggle("hidden",!hay);
+  $("btnInforme").classList.toggle("hidden",!(conn&&expCofco()));
   $("btnBase").disabled=!canWrite;
   $("btnCortes").disabled=!canWrite;
   if(!$("baseCard").classList.contains("hidden")) renderBaseForm();
@@ -1410,6 +1412,93 @@ async function exportar(){
   setTimeout(()=>URL.revokeObjectURL(u),4000);
 }
 
+/* ---------- informe para COFCO (del día + existencia a esa fecha) ---------- */
+const expCofco=()=>exportadores().find(e=>/COFCO/i.test(e))||null;
+// Totales de un exportador hasta una fecha (inclusive): recibido (punto de partida + camiones), embarcado y existencia
+function datosInforme(exp,dia){
+  const rec=totales(camionesTodos().filter(t=>t.exp===exp&&(t.fecha||"")<=dia));
+  const b=bases[exp]||{}; for(const g of GK){ const x=b[g]||{}; rec[g].kg+=num(x.kg); rec[g].kgcp+=num(x.kg)*num(x.prom); }
+  const emb={g1:{kg:0},g2:{kg:0},g3:{kg:0},sin:{kg:0}}, embDia={g1:0,g2:0,g3:0,sin:0};
+  for(const e of embarques) if(e.exp===exp&&(e.fecha||"")<=dia) for(const g of GKS){ emb[g].kg+=num(e.rep[g]); if(e.fecha===dia) embDia[g]+=num(e.rep[g]); }
+  return {dia:delDia(exp,dia),embDia,rec,ex:existencia(exp,rec,emb)};
+}
+async function construirInforme(exp,dia){
+  const D=datosInforme(exp,dia), et=etiquetasGrupo(cortesPara(dia));
+  const wb=new ExcelJS.Workbook(); wb.creator="Trigo por proteína"; wb.created=new Date();
+  const FR={name:"Arial",size:12}, CELESTE="FFDBEEF3", OLIVA="FFEBF1DE";
+  const ws=wb.addWorksheet(`Informe ${corto(exp)}`.slice(0,31),{views:[{showGridLines:false}],
+    pageSetup:{orientation:"landscape",paperSize:9,fitToPage:true,fitToWidth:1,fitToHeight:1,horizontalCentered:true,
+      margins:{left:.3,right:.3,top:.4,bottom:.4,header:.3,footer:.3}}});
+  ws.columns=[{width:2},{width:13},{width:16},{width:17},{width:11},{width:12},{width:13.5},{width:12},{width:13},{width:13},{width:11},{width:2}];
+  const FIN=11, banda=(r,a,b,c)=>{ for(let k=a;k<=b;k++) ws.getCell(r,k).fill=fill(c); };
+  ws.getRow(1).height=6;
+  ws.getRow(2).height=50; banda(2,2,FIN,CELESTE);
+  const t=ws.getCell("B2"); t.value="Informe de trigo por proteína"; t.font={name:"Arial",size:18,bold:true,color:{argb:XC.ink}}; t.alignment={vertical:"middle"};
+  ws.addImage(wb.addImage({base64:LOGO_JPG,extension:"jpeg"}),{tl:{col:8.6,row:1.1},ext:{width:190,height:56}});
+  ws.getRow(3).height=24; ws.mergeCells("B3:K3");
+  const fechaL=fechaCorta(dia).replace(/\/(\d\d)$/,"/20$1");
+  ws.getCell("B3").value={richText:[{text:exp,font:{...FR,bold:true}},{text:`   ·   Fecha: ${fechaL}   ·   En toneladas (${campo()==="netopto"?"neto en planta":"neto con mermas"})`,font:{...FR,size:11,color:{argb:XC.gris}}}]};
+  ws.getCell("B3").alignment={vertical:"middle"};
+  ws.getRow(4).height=8;
+  const bloque=(r0,titulo,hdr,filas,fmts)=>{
+    ws.getRow(r0).height=26; banda(r0,2,1+hdr.length,OLIVA);
+    const c0=ws.getCell(r0,2); c0.value=titulo; c0.font={...FR,size:13,bold:true,color:{argb:XC.verde}}; c0.alignment={vertical:"middle"};
+    ws.getRow(r0+1).height=32;
+    hdr.forEach((v,i)=>{ const c=ws.getCell(r0+1,i+2); c.value=v; c.font={...FR,size:11,bold:true,color:{argb:"FFFFFFFF"}}; c.fill=fill(XC.verde); c.alignment={horizontal:"center",vertical:"middle",wrapText:true}; });
+    filas.forEach((val,i)=>{
+      const r=r0+2+i, esTot=i===4, esSin=i===3, gid=GKS[i];
+      ws.getRow(r).height=esTot?23:21;
+      const lab=esTot?["Total","",""]:esSin?["Sin CP","sin análisis",""]:[GRUPOS[i].nombre,et[i].cp,et[i].bs];
+      [...lab,...val].forEach((v,k)=>{
+        const c=ws.getCell(r,k+2); c.value=v; c.alignment={horizontal:k<3?"left":"right",vertical:"middle"};
+        c.font={...FR,bold:esTot||k===0,italic:esSin,color:{argb:(k===1||k===2)&&!esTot?XC.gris:(typeof v==="number"&&v<-0.5?"FFB3261E":XC.ink)}};
+        if(k>=3) c.numFmt=fmts[k-3];
+        if(esTot){ c.fill=fill(OLIVA); c.border={top:{style:"medium",color:{argb:XC.ink}},bottom:{style:"medium",color:{argb:XC.ink}},
+          left:k===0?{style:"medium",color:{argb:XC.ink}}:undefined,right:k===hdr.length-1?{style:"medium",color:{argb:XC.ink}}:undefined}; }
+        else c.border={bottom:thin(XC.linea)};
+      });
+      if(!esTot){ const b=ws.getCell(r,2); b.fill=fill(XC[esSin?"sint":gid+"t"]); b.border={left:{style:"thick",color:{argb:XC[esSin?"sin":gid]}},bottom:thin(XC.linea)}; }
+    });
+    return r0+7;
+  };
+  const n2=v=>v==null||!isFinite(v)?"–":+v.toFixed(2);
+  // Del día: camiones, recibido, embarcado, % del recibido, CP, base seca, PH
+  const d=D.dia, totD=sumKg(d), pD=promTot(d);
+  const filasDia=[0,1,2,3,4].map(i=>{
+    if(i===4) return [GK.reduce((s,g)=>s+d[g].n,0)+d.sin.n,aTn(totD),aTn(repTotal(D.embDia)),totD?1:0,n2(pD),n2(pD==null?null:bSeca(pD)),n2(phTot(d))];
+    const g=GKS[i], x=d[g], p=i<3&&x.kg?x.kgcp/x.kg:null;
+    return [x.n,aTn(x.kg),aTn(D.embDia[g]),totD?x.kg/totD:0,i<3?n2(p):"–",i<3?n2(p==null?null:bSeca(p)):"–",n2(phDe(x))];
+  });
+  // Existencia a esa fecha: toneladas, %, CP y PH de lo recibido en cada grupo
+  const ex=D.ex, rec=D.rec, posEx=GKS.reduce((s,g)=>s+Math.max(0,ex[g].kg),0), pEx=promTot(ex);
+  const filasEx=[0,1,2,3,4].map(i=>{
+    if(i===4) return ["","",aTn(sumKg(ex)),posEx?1:0,n2(pEx),n2(pEx==null?null:bSeca(pEx)),n2(phTot(rec))];
+    const g=GKS[i], x=ex[g].kg, p=i<3&&rec[g].kg?rec[g].kgcp/rec[g].kg:null;
+    return ["","",aTn(x),posEx?Math.max(0,x)/posEx:0,i<3?n2(p):"–",i<3?n2(p==null?null:bSeca(p)):"–",n2(phDe(rec[g]))];
+  });
+  let r=5;
+  r=bloque(r,`Del día ${fechaCorta(dia)}`,["Grupo","Prot. 13,5","Base seca","Camiones","Recibido","Embarcado","% recibido","Prom. CP B. 13,5","Prom. CP B. seca","Prom. PH"],
+    filasDia,["0","#,##0","#,##0","0.0%","0.00","0.00","0.0"]);
+  ws.getRow(r).height=12; r++;
+  bloque(r,`Existencia al ${fechaCorta(dia)}`,["Grupo","Prot. 13,5","Base seca","","","Existencia","%","Prom. CP B. 13,5","Prom. CP B. seca","Prom. PH"],
+    filasEx,["0","0","#,##0","0.0%","0.00","0.00","0.0"]);
+  return await wb.xlsx.writeBuffer();
+}
+async function descargarInforme(){
+  const exp=expCofco();
+  if(!exp){ toast("Todavía no hay datos de COFCO cargados."); return; }
+  const dias=[...new Set([...camionesTodos().filter(t=>t.exp===exp).map(t=>t.fecha),...embarques.filter(e=>e.exp===exp).map(e=>e.fecha)].filter(Boolean))].sort();
+  const dia=dias.includes(diaSel)?diaSel:dias[dias.length-1];
+  if(!dia){ toast("Todavía no hay días cargados para COFCO."); return; }
+  let buf;
+  try{ buf=await construirInforme(exp,dia); }catch(e){ console.error(e); toast("No se pudo armar el informe."); return; }
+  const blob=new Blob([buf],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+  const u=URL.createObjectURL(blob), a=document.createElement("a");
+  a.href=u; a.download=`Informe ${corto(exp)} ${fechaCorta(dia).replace(/\//g,"-")}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(u),4000);
+  if(dia!==diaSel) toast(`Informe del ${fechaCorta(dia)} (último día con datos de COFCO)`);
+}
+
 /* ---------- botones y eventos ---------- */
 let toastT;
 function toast(m){ const t=$("toast"); t.textContent=m; t.classList.add("on"); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove("on"),3200); }
@@ -1428,6 +1517,7 @@ $("embCard").addEventListener("click",e=>{
 $("tabs").addEventListener("click",e=>{ const b=e.target.closest("[data-v]"); if(!b) return; vista=b.dataset.v; render(); });
 $("btnBase").onclick=()=>{ renderBaseForm(); $("baseCard").classList.remove("hidden"); $("baseCard").scrollIntoView({block:"nearest"}); };
 $("btnExport").onclick=exportar;
+$("btnInforme").onclick=descargarInforme;
 $("btnCortes").onclick=()=>{ if(versionScript&&versionScript<6){ toast("Para cambiar los cortes hay que actualizar el script de la planilla (Codigo.gs nuevo)."); return; } cortesEditando=null; renderCortesForm(); };
 function setStatus(msg,warn){ const s=$("status"); s.textContent=msg; s.classList.toggle("w",!!warn); s.classList.toggle("hidden",!msg); }
 
